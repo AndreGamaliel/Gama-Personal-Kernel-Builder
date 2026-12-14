@@ -2,33 +2,37 @@
 # Strictly checked with `git apply --check` (zero fuzz) before applying.
 #
 # Columns: <patch-file> <config-switch-or-dash> <System.map-probe-symbol-or-dash>
-05-gki-protect-no-module-exports.patch      -                   -
-06-openssl4-extract-cert.patch              -                   -
-07-droidspaces-sysvipc-kabi.patch           -                   -
-20-ntsync-mainline.patch                    CONFIG_NTSYNC       ntsync_misc
-80-bbr3-gki-kabi.patch                      CONFIG_TCP_CONG_BBR bbr_skb_marked_lost
+05-gki-protect-no-module-exports.patch      -                         -
+06-openssl4-extract-cert.patch              -                         -
+07-droidspaces-sysvipc-kabi.patch           -                         -
+20-ntsync-mainline.patch                    CONFIG_NTSYNC             ntsync_misc
+50-adios-3.3.0.patch                        CONFIG_MQ_IOSCHED_ADIOS   adios_init
+60-kcompressd-0.5-gki.patch                 CONFIG_KCOMPRESSD         kcompressd
+70-le9uo-1.15b.patch                        -                         vm_workingset_protection_update_handler
+80-bbr3-gki-kabi.patch                      CONFIG_TCP_CONG_BBR       bbr_skb_marked_lost
+85-hid-ds4-clones.patch                     CONFIG_HID_PLAYSTATION    dualshock4_set_default_calibration
 
 # ── Upstream Performance Backports (all KMI-safe) ────────────────────────────
 # 1) ARM64 4-way PMULL CRC32/CRC32C (fc7454107d1b + b98b23e19492 + a6478d69cf56)
-90a-backport-arm64-crc32-c-alt.patch        -                   -
-90b-backport-arm64-crc32-macros.patch       -                   -
-90c-backport-arm64-crc32-pmull.patch        -                   -
-90d-backport-arm64-crc32-decls.patch        -                   -
+90a-backport-arm64-crc32-c-alt.patch        -                         -
+90b-backport-arm64-crc32-macros.patch       -                         -
+90c-backport-arm64-crc32-pmull.patch        -                         -
+90d-backport-arm64-crc32-decls.patch        -                         -
 # 2) RCU NOCB barrier removal (7562eed272b4; RCU_LAZY enabled by default in base.fragment)
-91-backport-rcu-nocb-barrier.patch          -                   -
+91-backport-rcu-nocb-barrier.patch          -                         -
 # 3) epoll batched kfree_rcu (0611a640e60a)
-92-backport-epoll-kfree-rcu.patch           -                   -
+92-backport-epoll-kfree-rcu.patch           -                         -
 # 4-5) Swap readahead underflow fix (653ea80e666b) + alloc-once (1d3440305e07)
-93-backport-swap-ra-underflow.patch         -                   -
-94-backport-swap-alloc-once.patch           -                   -
+93-backport-swap-ra-underflow.patch         -                         -
+94-backport-swap-alloc-once.patch           -                         -
 # 6) EROFS avoid reading more for fragment maps (334c0e493c2a)
-95-backport-erofs-avoid-readmore-frag.patch -                   -
+95-backport-erofs-avoid-readmore-frag.patch -                         -
 # 7-8) F2FS kfree fast path (e9705c61b1db) + tracepoint cleanup (95d7c508b212)
-96-backport-f2fs-kfree.patch                -                   -
-97-backport-f2fs-tracepoint.patch           -                   -
+96-backport-f2fs-kfree.patch                -                         -
+97-backport-f2fs-tracepoint.patch           -                         -
 # 9) fd fast path: find_next_fd() word-scan (0c40bf47cf2d)
-98-backport-fd-find-next-fastpath.patch     -                   -
+98-backport-fd-find-next-fastpath.patch     -                         -
 # 10) pipe_read() avoid spurious writer wakeups while full (aaec5a95d596)
-99a-backport-pipe-read-wake.patch           -                   -
+99a-backport-pipe-read-wake.patch           -                         -
 # 11) MM/COW remove redundant lru_add_drain() calls (1aa43598c03b + COW pre-check)
-99b-backport-cow-lru-drain.patch            -                   -
+99b-backport-cow-lru-drain.patch            -                         -

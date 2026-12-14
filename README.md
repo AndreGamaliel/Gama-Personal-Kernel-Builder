@@ -11,7 +11,7 @@ Every build is automatically verified against the official ACK `android/abi_gki_
 ### Core & Compatibility
 - **Base:** Clean ACK `android15-6.6-lts` (`6.6.164` @ `807d8c34a74f`) via [`AndreGamaliel/LuminaireKernel-6.6`](https://github.com/AndreGamaliel/LuminaireKernel-6.6) (fork of [`chainonyourdoor/LuminaireKernel-6.6`](https://github.com/chainonyourdoor/LuminaireKernel-6.6))
 - **KMI Safety:** Preserves `module_layout = 0x4e276f37`, stock kCFI/hardening, and all `9,365` GKI `vmlinux` exports (`patches/05-gki-protect-no-module-exports.patch`)
-- **Timer / LTO / ZRAM:** `300Hz` (`CONFIG_HZ=300`), ThinLTO (`CONFIG_LTO_CLANG_THIN=y`), `CONFIG_CRYPTO_LZ4HC=y`
+- **Timer / LTO / ZRAM:** `300Hz` (`CONFIG_HZ=300`), ThinLTO (`CONFIG_LTO_CLANG_THIN=y`; `--lto full` supported on 16+ GB RAM hosts), `CONFIG_CRYPTO_LZ4HC=y` + `CONFIG_CRYPTO_ZSTD=y`
 - **Scheduler & Governor:** Native stock GKI (uses Qualcomm's native `sched-walt` from stock HOS4 `vendor_dlkm`)
 - **Bypass Charging:** Handled via root/userspace app (keeps stock HOS4 charging drivers untouched)
 
@@ -20,10 +20,15 @@ Every build is automatically verified against the official ACK `android/abi_gki_
 - **NoMount `v2.3.1` (Built-in):** `CONFIG_NOMOUNT=y` (`maxsteeel/nomount`, staged in `fs/nomount/`) — pair with the matching NoMount `v2.3.1` metamodule in KernelSU-Next
 - **Droidspaces Built-in (GKI KMI-Safe):** Full container namespaces & IPC (`SYSVIPC` via `ANDROID_KABI_RESERVE(6..8)` padding in `patches/07-droidspaces-sysvipc-kabi.patch`, `POSIX_MQUEUE`, `IPC/PID/UTS/NET/USER_NS`, `DEVTMPFS`, `OVERLAY_FS`, `TMPFS_POSIX_ACL/XATTR`, `MACVLAN`, `IP6_NF_NAT`, `IP_SET`, `NETFILTER_XT_*`)
 
-### Gaming, Networking & Power
+### Gaming, Memory, I/O, Networking & Power
 - **NTSync (`/dev/ntsync`):** Mainline Linux 6.14 NT synchronization driver for Winlator / Wine / Proton (`patches/20-ntsync-mainline.patch`)
-- **TCP BBRv3 + `fq` Default + CAKE:** KABI-safe Google BBRv3 (`patches/80-bbr3-gki-kabi.patch`), `fq` default qdisc, and `CAKE` available at runtime
+- **ADIOS `v3.3.0` I/O Scheduler:** Adaptive Deadline `blk-mq` scheduler for UFS storage (`patches/50-adios-3.3.0.patch`, runtime selectable; `mq-deadline` stays default)
+- **Kcompressd `v0.5`:** Offloads ZRAM compression out of `kswapd` to dedicated kthreads (`patches/60-kcompressd-0.5-gki.patch`, `vm.kcompressd`)
+- **le9uo `v1.15b` Working-Set Protection:** Protects active UI/app cache under memory pressure (`patches/70-le9uo-1.15b.patch`, dormant by default; `vm.workingset_protection`)
+- **TCP BBRv3 + `fq` Default + CAKE + TTL/HL:** KABI-safe Google BBRv3 (`patches/80-bbr3-gki-kabi.patch`), `fq` default qdisc, `CAKE`, and TTL/Hop-Limit netfilter targets (`XT_TARGET_HL`, `IP_NF_TARGET_TTL`, `IP6_NF_TARGET_HL`)
 - **TCP Brutal:** Official `apernet/tcp-brutal` built-in (`addons/tcp_brutal/`, auto-configured for BBRv3 `tso_segs`)
+- **DS4 Clone Gamepad Fix & USB HID Gadget:** Third-party DualShock 4 clone MAC/calibration fallback (`patches/85-hid-ds4-clones.patch`) + `CONFIG_USB_CONFIGFS_F_HID=y`
+- **OTG & Container Filesystems:** `NTFS3` (R/W + LZX/Xpress + POSIX ACL), `SquashFS` (`ZSTD` + `LZ4`), and `FUSE` built-in
 - **Baseband Guard:** Built-in LSM (`vc-teahouse/Baseband-guard`, automatically appended to `CONFIG_LSM`)
 - **Re:Kernel:** Binder/signal netlink hooks (`/proc/rekernel/`) with `__GENKSYMS__` KMI guard (`scripts/lib/rekernel.sh`)
 - **Boeffla Wakelock Blocker `v1.1.0`:** GKI KMI-safe runtime wakelock blocker (`/sys/class/misc/boeffla_wakelock_blocker/`) with zero `struct wakeup_source` ABI changes (`addons/boeffla_wl_blocker/`)
@@ -127,7 +132,8 @@ Flashable output zip and `.sha256` are written to `out/release/Luminaire-persona
 ## Credits
 - **[@adennnqt](https://github.com/adennnqt) / [DumpC2J-Builder](https://github.com/Lavax88/DumpC2J-Builder)** — Original builder structure, toolchain switcher, and Re:Kernel integration that inspired and seeded this project
 - **[chainonyourdoor/LuminaireKernel-6.6](https://github.com/chainonyourdoor/LuminaireKernel-6.6)** — Clean `android15-6.6-lts` mirror of Google ACK
-- **[riza220201/poco-f7-kernel](https://github.com/riza220201/poco-f7-kernel)** — GKI KMI/ABI protection, mainline 6.14 NTSync, and KABI-safe BBRv3 patches for POCO F7 (`onyx`)
+- **[riza220201/poco-f7-kernel](https://github.com/riza220201/poco-f7-kernel)** — GKI KMI/ABI protection, mainline 6.14 NTSync, ADIOS, Kcompressd, le9uo, DS4 clone fix, and KABI-safe BBRv3 patches for POCO F7 (`onyx`)
+- **[firelzrd (Masahito Suzuki)](https://github.com/firelzrd)** — ADIOS I/O scheduler, Kcompressd-unofficial, and le9uo working-set protection
 - **[ravindu644/Droidspaces-OSS](https://github.com/ravindu644/Droidspaces-OSS)** & **nullptr-t-oss** — GKI `SYSVIPC` kABI padding patch and Droidspaces kernel guide
 - **[pershoot/KernelSU-Next](https://github.com/pershoot/KernelSU-Next)** & **[KernelSU-Next](https://github.com/KernelSU-Next/KernelSU-Next)** — In-kernel root manager
 - **[simonpunk/susfs4ksu](https://gitlab.com/simonpunk/susfs4ksu)** — SuSFS root-hiding framework

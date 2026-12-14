@@ -458,10 +458,20 @@ fi
 REQUIRED_CFGS=(
   "CONFIG_HZ_${HZ_VAL}"
   CONFIG_NTSYNC
+  CONFIG_MQ_IOSCHED_ADIOS
+  CONFIG_KCOMPRESSD
   CONFIG_TCP_CONG_BBR
   CONFIG_TCP_CONG_BRUTAL
   CONFIG_DEFAULT_BBR
   CONFIG_DEFAULT_FQ
+  CONFIG_NETFILTER_XT_TARGET_HL
+  CONFIG_CRYPTO_LZ4HC
+  CONFIG_CRYPTO_ZSTD
+  CONFIG_NTFS3_FS
+  CONFIG_SQUASHFS
+  CONFIG_SQUASHFS_ZSTD
+  CONFIG_HID_PLAYSTATION
+  CONFIG_USB_CONFIGFS_F_HID
 )
 [[ "$ENABLE_BOEFFLA" == 1 ]]     && REQUIRED_CFGS+=(CONFIG_BOEFFLA_WL_BLOCKER)
 [[ "$ENABLE_BBG" == 1 ]]         && REQUIRED_CFGS+=(CONFIG_BBG)
@@ -492,7 +502,16 @@ hdr "Verifying Feature Symbols in System.map"
 SMAP="${OUT_DIR}/System.map"
 [[ -f "$SMAP" ]] || die "System.map not found at ${SMAP}"
 
-REQUIRED_SYMS=(ntsync_misc bbr_skb_marked_lost tcp_brutal_ops)
+REQUIRED_SYMS=(
+  crc32_le_arm64_4way
+  ntsync_misc
+  adios_init
+  kcompressd
+  vm_workingset_protection_update_handler
+  bbr_skb_marked_lost
+  dualshock4_set_default_calibration
+  tcp_brutal_ops
+)
 [[ "$ENABLE_BOEFFLA" == 1 ]]  && REQUIRED_SYMS+=(boeffla_wl_blocker_init)
 [[ "$VARIANT" == "ksunext" ]] && REQUIRED_SYMS+=(kernelsu_init susfs_init)
 
