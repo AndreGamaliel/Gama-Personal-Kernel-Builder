@@ -37,17 +37,22 @@ CONFIG_NTSYNC=y
 # ── Boeffla Wakelock Blocker (GKI KMI-safe) ──────────────────────────────────
 CONFIG_BOEFFLA_WL_BLOCKER=y
 
-# ── ZRAM Compression Backends (KMI-safe; zram stays =m in system_dlkm) ───────
+# ── ZRAM Compression Backends (lz4hc preferred balance; zram stays =m in system_dlkm)
 CONFIG_CRYPTO_LZ4HC=y
 CONFIG_CRYPTO_ZSTD=y
+CONFIG_ZRAM_DEF_COMP_LZ4HC=y
+# CONFIG_ZRAM_DEF_COMP_LZORLE is not set
+
+# ── ARM64 Hardware Crypto Acceleration (AES-CCM CE for Wi-Fi CCMP / IPsec) ───
+CONFIG_CRYPTO_AES_ARM64_CE_CCM=y
 
 # ── RCU Lazy enabled by default (better idle battery; KMI-safe) ──────────────
 CONFIG_RCU_LAZY=y
 # CONFIG_RCU_LAZY_DEFAULT_OFF is not set
 
-# ── ADIOS 3.3.0 blk-mq I/O Scheduler (selectable at runtime; default mq-deadline)
+# ── ADIOS 3.3.0 blk-mq I/O Scheduler (enabled as default) ────────────────────
 CONFIG_MQ_IOSCHED_ADIOS=y
-# CONFIG_MQ_IOSCHED_DEFAULT_ADIOS is not set
+CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y
 
 # ── Kcompressd 0.5 (offloads ZRAM compression out of kswapd; vm.kcompressd) ──
 CONFIG_KCOMPRESSD=y

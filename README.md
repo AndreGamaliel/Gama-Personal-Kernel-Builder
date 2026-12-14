@@ -11,7 +11,7 @@ Every build is automatically verified against the official ACK `android/abi_gki_
 ### Core & Compatibility
 - **Base:** Clean ACK `android15-6.6-lts` (`6.6.164` @ `807d8c34a74f`) via [`AndreGamaliel/LuminaireKernel-6.6`](https://github.com/AndreGamaliel/LuminaireKernel-6.6) (fork of [`chainonyourdoor/LuminaireKernel-6.6`](https://github.com/chainonyourdoor/LuminaireKernel-6.6))
 - **KMI Safety:** Preserves `module_layout = 0x4e276f37`, stock kCFI/hardening, and all `9,365` GKI `vmlinux` exports (`patches/05-gki-protect-no-module-exports.patch`)
-- **Timer / LTO / ZRAM:** `300Hz` (`CONFIG_HZ=300`), ThinLTO (`CONFIG_LTO_CLANG_THIN=y`; `--lto full` supported on 16+ GB RAM hosts), `CONFIG_CRYPTO_LZ4HC=y` + `CONFIG_CRYPTO_ZSTD=y`
+- **Timer / LTO / ZRAM:** `300Hz` (`CONFIG_HZ=300`), ThinLTO (`CONFIG_LTO_CLANG_THIN=y`; `--lto full` supported on 16+ GB RAM hosts), `CONFIG_CRYPTO_LZ4HC=y` (`lz4hc` default) + `CONFIG_CRYPTO_ZSTD=y`, `CONFIG_CRYPTO_AES_ARM64_CE_CCM=y`
 - **Scheduler & Governor:** Native stock GKI (uses Qualcomm's native `sched-walt` from stock HOS4 `vendor_dlkm`)
 - **Bypass Charging:** Handled via root/userspace app (keeps stock HOS4 charging drivers untouched)
 
@@ -22,9 +22,9 @@ Every build is automatically verified against the official ACK `android/abi_gki_
 
 ### Gaming, Memory, I/O, Networking & Power
 - **NTSync (`/dev/ntsync`):** Mainline Linux 6.14 NT synchronization driver for Winlator / Wine / Proton (`patches/20-ntsync-mainline.patch`)
-- **ADIOS `v3.3.0` I/O Scheduler:** Adaptive Deadline `blk-mq` scheduler for UFS storage (`patches/50-adios-3.3.0.patch`, runtime selectable; `mq-deadline` stays default)
+- **ADIOS `v3.3.0` I/O Scheduler:** Adaptive Deadline `blk-mq` scheduler set as **default** (`patches/50-adios-3.3.0.patch`, `CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y`)
 - **Kcompressd `v0.5`:** Offloads ZRAM compression out of `kswapd` to dedicated kthreads (`patches/60-kcompressd-0.5-gki.patch`, `vm.kcompressd`)
-- **le9uo `v1.15b` Working-Set Protection:** Protects active UI/app cache under memory pressure (`patches/70-le9uo-1.15b.patch`, dormant by default; `vm.workingset_protection`)
+- **le9uo `v1.15b` Working-Set Protection:** Enabled by **default** (`vm.workingset_protection=1`, `patches/70-le9uo-1.15b.patch`) to protect active UI/app cache under memory pressure
 - **TCP BBRv3 + `fq` Default + CAKE + TTL/HL:** KABI-safe Google BBRv3 (`patches/80-bbr3-gki-kabi.patch`), `fq` default qdisc, `CAKE`, and TTL/Hop-Limit netfilter targets (`XT_TARGET_HL`, `IP_NF_TARGET_TTL`, `IP6_NF_TARGET_HL`)
 - **TCP Brutal:** Official `apernet/tcp-brutal` built-in (`addons/tcp_brutal/`, auto-configured for BBRv3 `tso_segs`)
 - **DS4 Clone Gamepad Fix & USB HID Gadget:** Third-party DualShock 4 clone MAC/calibration fallback (`patches/85-hid-ds4-clones.patch`) + `CONFIG_USB_CONFIGFS_F_HID=y`
@@ -116,6 +116,20 @@ Flashable output zip and `.sha256` are written to `out/release/Luminaire-persona
 1. **Back up stock `boot.img`** (and `init_boot.img` if switching from LKM root).
 2. Flash the zip from `out/release/` in recovery or a kernel flasher (flashes `boot` only; verifies running `6.6.*` kernel).
 3. Install a **KernelSU-Next CI Manager APK** (`v3.4.2`, UAPI v6, build `33779`+) and the **NoMount `v2.3.1`** metamodule zip.
+4. *(Optional — ZRAM `lz4hc` on stock `system_dlkm/zram.ko`)*: Because HyperOS loads `zram.ko` from stock `system_dlkm`, you can switch `zram0` to the kernel's built-in `lz4hc` backend at boot via a KernelSU `/data/adb/service.d/zram_lz4hc.sh` script (or any ZRAM KSU module / kernel manager):
+   ```sh
+   #!/system/bin/sh
+   # Wait for zram0, then re-initialize with lz4hc
+   [ -e /sys/block/zram0/comp_algorithm ] || exit 0
+   grep -q '\[lz4hc\]' /sys/block/zram0/comp_algorithm && exit 0
+   SIZE="$(cat /sys/block/zram0/disksize)"
+   swapoff /dev/block/zram0 2>/dev/null || true
+   echo 1 > /sys/block/zram0/reset
+   echo lz4hc > /sys/block/zram0/comp_algorithm
+   echo "$SIZE" > /sys/block/zram0/disksize
+   mkswap /dev/block/zram0 >/dev/null
+   swapon /dev/block/zram0
+   ```
 
 ---
 
