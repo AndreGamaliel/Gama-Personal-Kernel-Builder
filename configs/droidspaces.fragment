@@ -1,0 +1,45 @@
+# configs/droidspaces.fragment — Official GKI KMI-safe Droidspaces support
+# Based on ravindu644/Droidspaces-OSS Documentation/Kernel-Configuration.md (GKI section).
+# Paired with patches/07-droidspaces-sysvipc-kabi.patch to preserve task_struct ABI.
+#
+# NOTE: cgroup pids/device and cfs_bandwidth are intentionally omitted because
+# they resize cgroup/sched structs and break ~6,000 GKI symbol CRCs on stock HOS4.
+
+# IPC (KABI-safe via 07-droidspaces-sysvipc-kabi.patch)
+CONFIG_SYSVIPC=y
+CONFIG_POSIX_MQUEUE=y
+
+# Namespaces
+CONFIG_NAMESPACES=y
+CONFIG_UTS_NS=y
+CONFIG_IPC_NS=y
+CONFIG_USER_NS=y
+CONFIG_PID_NS=y
+CONFIG_NET_NS=y
+
+# Hardware & Filesystems
+CONFIG_DEVTMPFS=y
+CONFIG_OVERLAY_FS=y
+CONFIG_TMPFS_POSIX_ACL=y
+CONFIG_TMPFS_XATTR=y
+
+# Networking (NAT, NAT66, Macvlan, UFW, Fail2ban)
+CONFIG_VETH=y
+CONFIG_BRIDGE=y
+CONFIG_MACVLAN=y
+CONFIG_IP_SET=y
+CONFIG_IP_SET_HASH_IP=y
+CONFIG_IP_SET_HASH_NET=y
+CONFIG_NETFILTER_XT_SET=y
+CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y
+CONFIG_NETFILTER_XT_TARGET_REJECT=y
+CONFIG_NETFILTER_XT_TARGET_LOG=y
+CONFIG_NETFILTER_XT_MATCH_RECENT=y
+CONFIG_NETFILTER_XT_MATCH_COMMENT=y
+CONFIG_NETFILTER_XT_MATCH_MULTIPORT=y
+CONFIG_IP_NF_NAT=y
+CONFIG_IP_NF_TARGET_MASQUERADE=y
+CONFIG_IP_NF_TARGET_REJECT=y
+CONFIG_IP6_NF_NAT=y
+CONFIG_IP6_NF_TARGET_MASQUERADE=y
+CONFIG_IP6_NF_TARGET_REJECT=y

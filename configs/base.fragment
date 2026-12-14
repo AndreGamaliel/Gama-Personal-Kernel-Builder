@@ -1,0 +1,45 @@
+# configs/base.fragment — GKI KMI-safe feature set for POCO F7 (onyx, HOS4)
+# Merged on top of arch/arm64/configs/gki_defconfig via scripts/kconfig/merge_config.sh.
+
+# ── LTO: ThinLTO (matches stock GKI default & safe for 8 GB RAM hosts) ───────
+CONFIG_LTO_CLANG=y
+CONFIG_LTO_CLANG_THIN=y
+# CONFIG_LTO_CLANG_FULL is not set
+# CONFIG_LTO_NONE is not set
+
+# ── Timer Frequency: 300Hz (smooth 60/120Hz frame alignment, low overhead) ───
+# CONFIG_HZ_100 is not set
+# CONFIG_HZ_250 is not set
+CONFIG_HZ_300=y
+# CONFIG_HZ_500 is not set
+# CONFIG_HZ_1000 is not set
+CONFIG_HZ=300
+
+# ── Default Queue Discipline: fq (+ CAKE available at runtime) ───────────────
+CONFIG_NET_SCH_DEFAULT=y
+CONFIG_DEFAULT_FQ=y
+CONFIG_NET_SCH_CAKE=y
+
+# ── TCP Congestion Control: BBRv3 (default) + TCP Brutal ─────────────────────
+CONFIG_TCP_CONG_ADVANCED=y
+CONFIG_TCP_CONG_CUBIC=y
+CONFIG_TCP_CONG_BBR=y
+CONFIG_TCP_CONG_BRUTAL=y
+CONFIG_TCP_CONG_WESTWOOD=y
+CONFIG_TCP_CONG_HTCP=y
+CONFIG_TCP_CONG_VEGAS=y
+# CONFIG_TCP_CONG_BIC is not set
+CONFIG_DEFAULT_BBR=y
+
+# ── Mainline Linux 6.14 NTSync (/dev/ntsync) ─────────────────────────────────
+CONFIG_NTSYNC=y
+
+# ── Boeffla Wakelock Blocker (GKI KMI-safe) ──────────────────────────────────
+CONFIG_BOEFFLA_WL_BLOCKER=y
+
+# ── ZRAM LZ4HC Crypto Backend (KMI-safe, zram stays =m) ──────────────────────
+CONFIG_CRYPTO_LZ4HC=y
+
+# ── RCU Lazy enabled by default (better idle battery; KMI-safe) ──────────────
+CONFIG_RCU_LAZY=y
+# CONFIG_RCU_LAZY_DEFAULT_OFF is not set

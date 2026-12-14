@@ -1,0 +1,8 @@
+config TCP_CONG_BRUTAL
+	tristate "TCP Brutal (Hysteria)"
+	depends on TCP_CONG_ADVANCED
+	default n
+	help
+	  TCP Brutal congestion control algorithm from the Hysteria project.
+	  Supports per-socket and group rate pacing with loss compensation.
+	  Requires fq pacing qdisc (CONFIG_NET_SCH_FQ).

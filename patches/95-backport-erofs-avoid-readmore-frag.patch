@@ -1,0 +1,29 @@
+From 334c0e493c2a0000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Upstream Linux <torvalds@linux-foundation.org>
+Subject: [PATCH] erofs: avoid reading more for fragment maps
+
+Backport of upstream commit 334c0e493c2a for 6.6.164.
+
+---
+diff --git a/fs/erofs/zdata.c b/fs/erofs/zdata.c
+index b45d9f594..54ce84948 100644
+--- a/fs/erofs/zdata.c
++++ b/fs/erofs/zdata.c
+@@ -1825,7 +1825,7 @@ static void z_erofs_pcluster_readmore(struct z_erofs_decompress_frontend *f,
+ 		map->m_la = end;
+ 		err = z_erofs_map_blocks_iter(inode, map,
+ 					      EROFS_GET_BLOCKS_READMORE);
+-		if (err)
++		if (err || !(map->m_flags & EROFS_MAP_ENCODED))
+ 			return;
+ 
+ 		/* expand ra for the trailing edge if readahead */
+@@ -1838,7 +1838,7 @@ static void z_erofs_pcluster_readmore(struct z_erofs_decompress_frontend *f,
+ 	} else {
+ 		end = round_up(map->m_la, PAGE_SIZE);
+ 
+-		if (!map->m_llen)
++		if (!(map->m_flags & EROFS_MAP_ENCODED) || !map->m_llen)
+ 			return;
+ 	}
+ 

@@ -1,0 +1,4 @@
+# configs/nomount.fragment — Built-in NoMount VFS path redirection framework
+# Requires the matching NoMount metamodule installed in KernelSU-Next.
+
+CONFIG_NOMOUNT=y

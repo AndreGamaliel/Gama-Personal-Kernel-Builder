@@ -1,0 +1,39 @@
+# sources.lock — Pinned upstream sources for Gama-Personal-Kernel-Builder (POCO F7 onyx / HOS4).
+# Run ./scripts/fetch_sources.sh when you are ready to download these into .build/.
+# Any variable here can be overridden via environment variables.
+
+# ── Kernel Source: ACK android15-6.6-lts (personal fork of LuminaireKernel-6.6)
+# Fork of chainonyourdoor/LuminaireKernel-6.6 (Google ACK android15-6.6-lts).
+# Pinned to exact verified 6.6.164 commit (override KERNEL_COMMON_URL/REF via env if needed).
+KERNEL_COMMON_URL="https://github.com/AndreGamaliel/LuminaireKernel-6.6.git"
+KERNEL_COMMON_BRANCH="android15-6.6-lts"
+KERNEL_COMMON_REF="807d8c34a74fa74debabf4e5a72b950baddd3c9b"
+KERNEL_COMMON_VERSION="6.6.164"
+
+# ── KernelSU-Next ("Wild" pershoot dev-susfs fork, built-in SUSFS) ───────────
+KSUNEXT_REPO="https://github.com/pershoot/KernelSU-Next.git"
+KSUNEXT_BRANCH="dev-susfs"
+KSUNEXT_REF="6f53fa665f1cc6f1fef4306c9c1d502cc7931f4b"
+KSUNEXT_VERBASE=""
+
+# ── SuSFS4KSU (simonpunk gki-android15-6.6) ──────────────────────────────────
+SUSFS_REPO="https://gitlab.com/simonpunk/susfs4ksu.git"
+SUSFS_BRANCH="gki-android15-6.6"
+SUSFS_REF=""
+
+# ── Baseband Guard ───────────────────────────────────────────────────────────
+BBG_REPO="https://github.com/vc-teahouse/Baseband-guard.git"
+BBG_BRANCH="main"
+
+# ── NoMount (in-RAM VFS path redirection, built-in CONFIG_NOMOUNT=y) ─────────
+NOMOUNT_REPO="https://github.com/maxsteeel/nomount.git"
+NOMOUNT_REF="v2.3.1"
+
+# ── AnyKernel3 ───────────────────────────────────────────────────────────────
+ANYKERNEL_REPO="https://github.com/osm0sis/AnyKernel3.git"
+ANYKERNEL_BRANCH="master"
+
+# ── Default Build Metadata ───────────────────────────────────────────────────
+DEFAULT_KERNEL_NAME="-Luminaire-personal"
+DEFAULT_BUILD_USER="gamaliel"
+DEFAULT_BUILD_HOST="gama-builder"

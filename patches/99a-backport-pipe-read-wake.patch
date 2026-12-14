@@ -1,0 +1,71 @@
+From aaec5a95d5960000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Upstream Linux <torvalds@linux-foundation.org>
+Subject: [PATCH] pipe_read: don't wake up the writer if the pipe is still full
+
+Backport of upstream commit aaec5a95d596 for 6.6.164.
+
+---
+diff --git a/fs/pipe.c b/fs/pipe.c
+index 2ad7eba72..9e800a930 100644
+--- a/fs/pipe.c
++++ b/fs/pipe.c
+@@ -233,7 +233,7 @@ pipe_read(struct kiocb *iocb, struct iov_iter *to)
+ 	size_t total_len = iov_iter_count(to);
+ 	struct file *filp = iocb->ki_filp;
+ 	struct pipe_inode_info *pipe = filp->private_data;
+-	bool was_full, wake_next_reader = false;
++	bool wake_writer = false, wake_next_reader = false;
+ 	ssize_t ret;
+ 
+ 	/* Null read succeeds. */
+@@ -244,14 +244,13 @@ pipe_read(struct kiocb *iocb, struct iov_iter *to)
+ 	__pipe_lock(pipe);
+ 
+ 	/*
+-	 * We only wake up writers if the pipe was full when we started
+-	 * reading in order to avoid unnecessary wakeups.
++	 * We only wake up writers if the pipe was full when we started reading
++	 * and it is no longer full after reading to avoid unnecessary wakeups.
+ 	 *
+ 	 * But when we do wake up writers, we do so using a sync wakeup
+ 	 * (WF_SYNC), because we want them to get going and generate more
+ 	 * data for us.
+ 	 */
+-	was_full = pipe_full(pipe->head, pipe->tail, pipe->max_usage);
+ 	for (;;) {
+ 		/* Read ->head with a barrier vs post_one_notification() */
+ 		unsigned int head = smp_load_acquire(&pipe->head);
+@@ -322,6 +321,7 @@ pipe_read(struct kiocb *iocb, struct iov_iter *to)
+ 
+ 			if (!buf->len) {
+ 				pipe_buf_release(pipe, buf);
++				wake_writer |= pipe_full(head, tail, pipe->max_usage);
+ 				spin_lock_irq(&pipe->rd_wait.lock);
+ #ifdef CONFIG_WATCH_QUEUE
+ 				if (buf->flags & PIPE_BUF_FLAG_LOSS)
+@@ -366,7 +366,7 @@ pipe_read(struct kiocb *iocb, struct iov_iter *to)
+ 		 * _very_ unlikely case that the pipe was full, but we got
+ 		 * no data.
+ 		 */
+-		if (unlikely(was_full))
++		if (unlikely(wake_writer))
+ 			wake_up_interruptible_sync_poll(&pipe->wr_wait, EPOLLOUT | EPOLLWRNORM);
+ 		kill_fasync(&pipe->fasync_writers, SIGIO, POLL_OUT);
+ 
+@@ -380,14 +380,14 @@ pipe_read(struct kiocb *iocb, struct iov_iter *to)
+ 			return -ERESTARTSYS;
+ 
+ 		__pipe_lock(pipe);
+-		was_full = pipe_full(pipe->head, pipe->tail, pipe->max_usage);
++		wake_writer = false;
+ 		wake_next_reader = true;
+ 	}
+ 	if (pipe_empty(pipe->head, pipe->tail))
+ 		wake_next_reader = false;
+ 	__pipe_unlock(pipe);
+ 
+-	if (was_full)
++	if (wake_writer)
+ 		wake_up_interruptible_sync_poll(&pipe->wr_wait, EPOLLOUT | EPOLLWRNORM);
+ 	if (wake_next_reader)
+ 		wake_up_interruptible_sync_poll(&pipe->rd_wait, EPOLLIN | EPOLLRDNORM);

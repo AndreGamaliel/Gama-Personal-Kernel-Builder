@@ -1,0 +1,74 @@
+From 1aa43598c03b0000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Upstream Linux <torvalds@linux-foundation.org>
+Subject: [PATCH] mm: remove unnecessary lru_add_drain() calls & optimize COW reuse
+
+Backport of upstream commit 1aa43598c03b for 6.6.164 (zap_page_range_single,
+unmap_region, exit_mmap, free_pages_and_swap_cache) plus skipping lru_add_drain()
+in wp_can_reuse_anon_folio() when folio_ref_count() is already <= 1 + swapcache.
+
+---
+diff --git a/mm/memory.c b/mm/memory.c
+index cf782f800..fc74cdf1f 100644
+--- a/mm/memory.c
++++ b/mm/memory.c
+@@ -1923,7 +1923,6 @@ void zap_page_range_single(struct vm_area_struct *vma, unsigned long address,
+ 	struct mmu_notifier_range range;
+ 	struct mmu_gather tlb;
+ 
+-	lru_add_drain();
+ 	mmu_notifier_range_init(&range, MMU_NOTIFY_CLEAR, 0, vma->vm_mm,
+ 				address, end);
+ 	hugetlb_zap_begin(vma, &range.start, &range.end);
+@@ -3581,14 +3580,12 @@ static bool wp_can_reuse_anon_folio(struct folio *folio,
+ 	 */
+ 	if (folio_test_ksm(folio) || folio_ref_count(folio) > 3)
+ 		return false;
+-	if (!folio_test_lru(folio))
+-		/*
+-		 * We cannot easily detect+handle references from
+-		 * remote LRU caches or references to LRU folios.
+-		 */
+-		lru_add_drain();
+-	if (folio_ref_count(folio) > 1 + folio_test_swapcache(folio))
+-		return false;
++	if (folio_ref_count(folio) > 1 + folio_test_swapcache(folio)) {
++		if (!folio_test_lru(folio))
++			lru_add_drain();
++		if (folio_ref_count(folio) > 1 + folio_test_swapcache(folio))
++			return false;
++	}
+ 	if (!folio_trylock(folio))
+ 		return false;
+ 	if (folio_test_swapcache(folio))
+diff --git a/mm/mmap.c b/mm/mmap.c
+index abdd3c033..a8203ff21 100644
+--- a/mm/mmap.c
++++ b/mm/mmap.c
+@@ -2396,7 +2396,6 @@ static void unmap_region(struct mm_struct *mm, struct ma_state *mas,
+ 	struct mmu_gather tlb;
+ 	unsigned long mt_start = mas->index;
+ 
+-	lru_add_drain();
+ 	tlb_gather_mmu(&tlb, mm);
+ 	update_hiwater_rss(mm);
+ 	unmap_vmas(&tlb, mas, vma, start, end, tree_end, mm_wr_locked);
+@@ -3399,7 +3398,6 @@ void exit_mmap(struct mm_struct *mm)
+ 		goto destroy;
+ 	}
+ 
+-	lru_add_drain();
+ 	flush_cache_mm(mm);
+ 	tlb_gather_mmu_fullmm(&tlb, mm);
+ 	trace_android_vh_swapmem_gather_init(mm);
+diff --git a/mm/swap_state.c b/mm/swap_state.c
+index 0c458d50e..8431eec35 100644
+--- a/mm/swap_state.c
++++ b/mm/swap_state.c
+@@ -309,7 +309,6 @@ void free_page_and_swap_cache(struct page *page)
+  */
+ void free_pages_and_swap_cache(struct encoded_page **pages, int nr)
+ {
+-	lru_add_drain();
+ 	for (int i = 0; i < nr; i++) {
+ 		struct page *page = encoded_page_ptr(pages[i]);
+ 

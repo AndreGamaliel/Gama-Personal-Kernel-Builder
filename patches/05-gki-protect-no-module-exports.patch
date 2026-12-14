@@ -1,0 +1,40 @@
+From 661cb4b528f9a8974aaeba37a63a0397b0cd60b8 Mon Sep 17 00:00:00 2001
+From: riza <riza@onyx-gki>
+Date: Sat, 21 Nov 2026 23:00:29 +0700
+Subject: [PATCH] ANDROID: GKI: module & interconnect: clear protected exports
+ and preserve Clang 18 icc_path CRC
+
+---
+ drivers/interconnect/internal.h | 4 ++++
+ kernel/module/Makefile          | 2 +-
+ 2 files changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/interconnect/internal.h b/drivers/interconnect/internal.h
+index 3b9d50589..898f6f4e0 100644
+--- a/drivers/interconnect/internal.h
++++ b/drivers/interconnect/internal.h
+@@ -38,7 +38,11 @@ struct icc_req {
+ struct icc_path {
+ 	const char *name;
+ 	size_t num_nodes;
++#ifdef __GENKSYMS__
++	struct icc_req reqs[];
++#else
+ 	struct icc_req reqs[] __counted_by(num_nodes);
++#endif
+ };
+ 
+ struct icc_path *icc_get(struct device *dev, const char *src, const char *dst);
+diff --git a/kernel/module/Makefile b/kernel/module/Makefile
+index 25fe68e7f..2eb9908f4 100644
+--- a/kernel/module/Makefile
++++ b/kernel/module/Makefile
+@@ -50,7 +50,7 @@ include/generated/gki_module_unprotected.h: $(ALL_KMI_SYMBOLS) \
+ AARCH := $(if $(filter arm64,$(ARCH)),aarch64,$(ARCH))
+ 
+ # ABI protected exports list file specific to ARCH if exists else empty
+-ABI_PROTECTED_EXPORTS_FILE := $(wildcard $(srctree)/android/abi_gki_protected_exports_$(AARCH))
++ABI_PROTECTED_EXPORTS_FILE :=
+ 
+ include/generated/gki_module_protected_exports.h: $(ABI_PROTECTED_EXPORTS_FILE) \
+ 				$(srctree)/scripts/gen_gki_modules_headers.sh

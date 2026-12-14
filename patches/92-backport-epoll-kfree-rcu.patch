@@ -1,0 +1,34 @@
+From 0611a640e60a0000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Upstream Linux <torvalds@linux-foundation.org>
+Subject: [PATCH] eventpoll: prefer kfree_rcu() in __ep_remove()
+
+Backport of upstream commit 0611a640e60a for 6.6.164:
+Use batched kfree_rcu() instead of custom call_rcu(epi_rcu_free) callback.
+
+---
+diff --git a/fs/eventpoll.c b/fs/eventpoll.c
+index b0744db84..d3edfdea0 100644
+--- a/fs/eventpoll.c
++++ b/fs/eventpoll.c
+@@ -685,12 +685,6 @@ static void ep_done_scan(struct eventpoll *ep,
+ 	spin_unlock_irq(&ep->lock);
+ }
+ 
+-static void epi_rcu_free(struct rcu_head *head)
+-{
+-	struct epitem *epi = container_of(head, struct epitem, rcu);
+-	kmem_cache_free(epi_cache, epi);
+-}
+-
+ static void ep_get(struct eventpoll *ep)
+ {
+ 	refcount_inc(&ep->refcount);
+@@ -792,7 +786,7 @@ static bool ep_remove_epi(struct eventpoll *ep, struct epitem *epi)
+ 	 * ep->mtx. The rcu read side, reverse_path_check_proc(), does not make
+ 	 * use of the rbn field.
+ 	 */
+-	call_rcu(&epi->rcu, epi_rcu_free);
++	kfree_rcu(epi, rcu);
+ 
+ 	percpu_counter_dec(&ep->user->epoll_watches);
+ 	return true;
