@@ -68,28 +68,53 @@
    - **NEVER mention `CONFIG_FOO`** inside `#` comment lines of `configs/*.fragment` (`merge_config.sh` greps comments too!).
 2. **Baseband Guard LSM Activation:** `local_build.sh` automatically appends `,baseband_guard` to `CONFIG_LSM`. Without it, `CONFIG_BBG=y` compiles but stays inactive.
 3. **AnyKernel3 `20261027` Uppercase Vars:** `anykernel/anykernel.sh` MUST use `BLOCK=boot`, `IS_SLOT_DEVICE=auto`, `RAMDISK_COMPRESSION=auto`, `PATCH_VBMETA_FLAG=auto`, `NO_MAGISK_CHECK=1` (lowercase causes `Unable to determine  partition`).
-4. **KSU-Next Version / Manager:** Pinned `pershoot/KernelSU-Next` `dev-susfs` @ `6f53fa665f1c` (`v3.4.2`, version `33779`, UAPI v6). Full git history is required in `.build/KernelSU-Next` for rev-count calculation.
+4. **KSU-Next Version / Variant Choice (`ksunext` vs `vanilla`):**
+   - **`ksunext` (built-in KSU-Next + SuSFS):** Pinned `pershoot/KernelSU-Next` `dev-susfs` @ `6f53fa665f1c` (`v3.4.2`, version `33779`, UAPI v6). Full git history is required in `.build/KernelSU-Next` for rev-count calculation. Use **stock unpatched `init_boot`** with this variant (never stack built-in `CONFIG_KSU=y` on top of an LKM-patched `init_boot`).
+   - **`vanilla` (no built-in KSU/SuSFS):** Use this if your ROM's `init_boot` is already patched with **KernelSU-Next LKM** (or Magisk) — `kernelsu.ko` and `nomount.ko` LKM load cleanly on top thanks to `9365/9365` GKI KMI matching (`module_layout = 0x4e276f37`).
 5. **ZRAM on HOS4:** `zram.ko` lives in stock `system_dlkm`, so `CONFIG_ZRAM` stays `=m` while `CONFIG_CRYPTO_LZ4HC=y` & `CONFIG_CRYPTO_ZSTD=y` are built into `vmlinux`. Use the KSU `service.d` snippet in `README.md` to switch `zram0` to `lz4hc` at boot.
 
 ---
 
-## 5. Fast Commands (Xeon PC — 14c/28t, 32 GB RAM)
-```bash
-# First-time setup on PC
-git clone https://github.com/AndreGamaliel/Gama-Personal-Kernel-Builder.git
-cd Gama-Personal-Kernel-Builder
-./scripts/check_env.sh
-./scripts/fetch_sources.sh
+## 5. Ubuntu WSL2 Setup (Xeon E5-2690 v4 — 14c/28t, 32 GB RAM)
+> **For AI Agents on PC:** Run through steps 1–4 in order before building.
 
-# Fast dry-run (patches + Kconfig, ~15s, no compile)
-./scripts/local_build.sh ksunext --patch-only
+1. **Windows-side `.wslconfig` (`%USERPROFILE%\.wslconfig`)** — default WSL2 caps RAM at 50% (16 GB) & swap at 4 GB, which is tight for `--lto full`. Create/update it on Windows, then run `wsl --shutdown` in PowerShell:
+   ```ini
+   [wsl2]
+   memory=24GB
+   swap=12GB
+   processors=24
+   ```
+2. **Clone inside Linux ext4 (`~`), NEVER `/mnt/c/...`** — NTFS is case-insensitive (breaks Linux netfilter headers like `xt_DSCP.h` vs `xt_dscp.h`) and 5–10× slower over 9p:
+   ```bash
+   cd ~
+   git clone https://github.com/AndreGamaliel/Gama-Personal-Kernel-Builder.git
+   cd ~/Gama-Personal-Kernel-Builder
+   ```
+3. **Install all Ubuntu WSL2 build dependencies** (Ubuntu 24.04 ships Clang 18 + LLD 18 + `dwarves` `pahole` 1.25+, matching Google's Android 15 Clang 18 closely):
+   ```bash
+   sudo apt update && sudo apt install -y \
+     git curl tar xz-utils zstd zip unzip make gcc g++ bc bison flex \
+     python3 perl jq ccache dwarves rsync patch openssl device-tree-compiler \
+     clang lld llvm libssl-dev libelf-dev zlib1g-dev pkg-config ca-certificates
+   ```
+4. **Verify environment, fetch sources, and build:**
+   ```bash
+   ./scripts/check_env.sh
+   ./scripts/fetch_sources.sh
 
-# Build ThinLTO (fast) or Full LTO (recommended final keeper on 32 GB RAM)
-./scripts/local_build.sh ksunext
-./scripts/local_build.sh ksunext --lto full
+   # Fast dry-run (patches + Kconfig, ~15s, no compile)
+   ./scripts/local_build.sh ksunext --patch-only
 
-# Optional: build with Neutron Clang or no-root vanilla variant
-./scripts/local_build.sh ksunext --clang neutron --lto full
-./scripts/local_build.sh vanilla --lto full
-```
+   # Build ThinLTO (fast) or Full LTO (recommended final keeper on 24 GB WSL2 RAM)
+   ./scripts/local_build.sh ksunext --lto full
+   ./scripts/local_build.sh vanilla --lto full          # if using init_boot KSU LKM
+
+   # Optional: use Neutron Clang instead of Ubuntu system Clang
+   ./scripts/local_build.sh ksunext --clang neutron --lto full
+   ```
+5. **Copy finished zip back to Windows easily** (from inside WSL2):
+   ```bash
+   cp out/release/Luminaire-personal-*.zip /mnt/c/Users/<YourWindowsUser>/Downloads/
+   ```
 Output flashable zip: `out/release/Luminaire-personal-<variant>-6.6.164-<timestamp>.zip` (+ `.sha256`).
