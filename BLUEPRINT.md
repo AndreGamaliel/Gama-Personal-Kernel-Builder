@@ -21,7 +21,7 @@
 | `scripts/check_env.sh` | Host dependency, Clang, RAM/swap, and disk preflight check (Arch + Debian/Ubuntu). |
 | `scripts/fetch_sources.sh` | Downloads/clones all sources into `.build/` (`kernel-source`, `KernelSU-Next`, `susfs4ksu`, `Baseband-guard`, `nomount`, `AnyKernel3`). |
 | `scripts/setup_clang.sh` | Configures `system`, `neutron`, `aosp`, `cirrus`, `weebx`, or `zyc` Clang -> `.build/clang.env`. |
-| `scripts/local_build.sh` | Main orchestrator: reset tree -> apply `patches/series` (zero-fuzz) -> inject addons -> merge Kconfig -> compile -> verify `System.map` -> run 9,365-symbol GKI KMI gate -> package AnyKernel3 `.zip`. |
+| `scripts/local_build.sh` | Main orchestrator: reset tree -> apply `patches/series` (zero-fuzz) -> inject addons -> merge Kconfig -> compile (with `-mtune=cortex-a720`) -> verify `System.map` -> run 9,365-symbol GKI KMI gate -> package AnyKernel3 `.zip`. |
 | `scripts/lib/rekernel.sh` | Writes `drivers/android/rekernel.h` (with `#ifndef __GENKSYMS__` guard) and injects binder/signal hooks. |
 | `patches/series` | Ordered list of 23 zero-fuzz patches (applied strictly via `git apply --check`). |
 | `addons/tcp_brutal/` | Official `apernet/tcp-brutal` (`brutal*.{c,h}`, `Kconfig`, `Makefile` with auto `-DBRUTAL_HAVE_TSO_SEGS`). |

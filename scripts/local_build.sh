@@ -391,12 +391,23 @@ if [[ "$CLEAN_OUT" == 1 ]]; then
 fi
 mkdir -p "$OUT_DIR"
 
+# Tune ARM64 codegen for SM8735 (1x Cortex-X4 + 7x Cortex-A720); KMI-safe
+TUNE_FLAG=""
+for cpu in cortex-a720 cortex-a710; do
+  if clang --target=aarch64-linux-gnu "-mtune=${cpu}" -x c -c /dev/null -o /dev/null 2>/dev/null; then
+    TUNE_FLAG="-mtune=${cpu}"
+    break
+  fi
+done
+[[ -n "$TUNE_FLAG" ]] && log "CPU microarchitecture tuning: ${TUNE_FLAG}"
+
 MAKE_BASE=(
   make -C "$KERNEL_DIR" O="$OUT_DIR"
   ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm
   OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip
   LLVM=1 LLVM_IAS=1 LOCALVERSION=""
 )
+[[ -n "$TUNE_FLAG" ]] && MAKE_BASE+=("KCFLAGS=${TUNE_FLAG}")
 
 "${MAKE_BASE[@]}" gki_defconfig
 
