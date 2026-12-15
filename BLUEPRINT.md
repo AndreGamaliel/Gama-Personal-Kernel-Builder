@@ -69,7 +69,7 @@
 2. **Baseband Guard LSM Activation:** `local_build.sh` automatically appends `,baseband_guard` to `CONFIG_LSM`. Without it, `CONFIG_BBG=y` compiles but stays inactive.
 3. **AnyKernel3 `20261027` Uppercase Vars:** `anykernel/anykernel.sh` MUST use `BLOCK=boot`, `IS_SLOT_DEVICE=auto`, `RAMDISK_COMPRESSION=auto`, `PATCH_VBMETA_FLAG=auto`, `NO_MAGISK_CHECK=1` (lowercase causes `Unable to determine  partition`).
 4. **KSU-Next Version / Variant Choice (`ksunext` vs `vanilla`):**
-   - **`ksunext` (built-in KSU-Next + SuSFS):** Pinned `pershoot/KernelSU-Next` `dev-susfs` @ `6f53fa665f1c` (`v3.4.2`, version `33779`, UAPI v6). Full git history is required in `.build/KernelSU-Next` for rev-count calculation. Use **stock unpatched `init_boot`** with this variant (never stack built-in `CONFIG_KSU=y` on top of an LKM-patched `init_boot`).
+   - **`ksunext` (built-in KSU-Next + SuSFS):** Tracks `pershoot/KernelSU-Next` `dev-susfs` HEAD (rebases frequently; verified at `8f41fd04a15b`, `v3.4.2`). Full git history is required in `.build/KernelSU-Next` for rev-count calculation. Use **stock unpatched `init_boot`** with this variant (never stack built-in `CONFIG_KSU=y` on top of an LKM-patched `init_boot`).
    - **`vanilla` (no built-in KSU/SuSFS):** Use this if your ROM's `init_boot` is already patched with **KernelSU-Next LKM** (or Magisk) — `kernelsu.ko` and `nomount.ko` LKM load cleanly on top thanks to `9365/9365` GKI KMI matching (`module_layout = 0x4e276f37`).
 5. **ZRAM on HOS4:** `zram.ko` lives in stock `system_dlkm`, so `CONFIG_ZRAM` stays `=m` while `CONFIG_CRYPTO_LZ4HC=y` & `CONFIG_CRYPTO_ZSTD=y` are built into `vmlinux`. Use the KSU `service.d` snippet in `README.md` to switch `zram0` to `lz4hc` at boot.
 
@@ -94,7 +94,7 @@
 3. **Install all Ubuntu WSL2 build dependencies** (Ubuntu 24.04 ships Clang 18 + LLD 18 + `dwarves` `pahole` 1.25+, matching Google's Android 15 Clang 18 closely):
    ```bash
    sudo apt update && sudo apt install -y \
-     git curl tar xz-utils zstd zip unzip make gcc g++ bc bison flex \
+     git curl tar xz-utils zstd lz4 zip unzip make gcc g++ bc bison flex \
      python3 perl jq ccache dwarves rsync patch openssl device-tree-compiler \
      clang lld llvm libssl-dev libelf-dev zlib1g-dev pkg-config ca-certificates
    ```

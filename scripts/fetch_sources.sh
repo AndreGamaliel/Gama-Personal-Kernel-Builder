@@ -68,10 +68,15 @@ fetch_ksunext() {
     git clone -b "$KSUNEXT_BRANCH" "$KSUNEXT_REPO" "$dir"
   else
     log "Fetching KernelSU-Next updates..."
-    git -C "$dir" fetch origin "$KSUNEXT_BRANCH" --tags
+    git -C "$dir" fetch origin "$KSUNEXT_BRANCH" --tags --force
   fi
-  git -C "$dir" checkout -q "$KSUNEXT_REF"
-  log "KernelSU-Next pinned at ${KSUNEXT_REF:0:12}"
+  if [[ -n "${KSUNEXT_REF:-}" ]] && git -C "$dir" cat-file -e "${KSUNEXT_REF}^{commit}" 2>/dev/null; then
+    git -C "$dir" checkout -q "$KSUNEXT_REF"
+  else
+    [[ -n "${KSUNEXT_REF:-}" ]] && echo "[!] KSUNEXT_REF=${KSUNEXT_REF:0:12} not in branch history (upstream rebase); using origin/${KSUNEXT_BRANCH}"
+    git -C "$dir" checkout -q -B "$KSUNEXT_BRANCH" "origin/${KSUNEXT_BRANCH}"
+  fi
+  log "KernelSU-Next ready at $(git -C "$dir" rev-parse --short HEAD) (${KSUNEXT_BRANCH})"
 }
 
 fetch_susfs() {

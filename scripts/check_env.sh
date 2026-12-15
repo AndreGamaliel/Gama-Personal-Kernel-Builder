@@ -14,7 +14,7 @@ fail() { echo -e "${RED}[MISSING]${RST} $*"; }
 echo -e "${CYN}=== Gama-Personal-Kernel-Builder — Environment Check ===${RST}"
 
 REQUIRED_CMDS=(
-  git curl tar xz zstd zip unzip make gcc g++ bc bison flex
+  git curl tar xz zstd lz4 zip unzip make gcc g++ bc bison flex
   python3 perl jq ccache pahole rsync patch openssl dtc
 )
 

@@ -326,7 +326,9 @@ if [[ "$VARIANT" == "ksunext" ]]; then
 
   git -C "$KSUNEXT_DIR" checkout -q -- . 2>/dev/null || true
   git -C "$KSUNEXT_DIR" clean -fdq 2>/dev/null || true
-  git -C "$KSUNEXT_DIR" checkout -q "$KSUNEXT_REF"
+  if [[ -n "${KSUNEXT_REF:-}" ]]; then
+    git -C "$KSUNEXT_DIR" checkout -q "$KSUNEXT_REF"
+  fi
 
   git -C "$SUSFS_DIR" checkout -q -- . 2>/dev/null || true
   git -C "$SUSFS_DIR" clean -fdq 2>/dev/null || true
@@ -337,7 +339,8 @@ if [[ "$VARIANT" == "ksunext" ]]; then
   KVCOMMIT="${KSUNEXT_VERBASE:-HEAD}"
   KVERNUM=$(( 30000 + $(git -C "$KSUNEXT_DIR" rev-list --count "$KVCOMMIT") ))
   KSUN_TAG="$(git -C "$KSUNEXT_DIR" describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-legacy' "$KVCOMMIT" 2>/dev/null || echo 'v3.x')"
-  log "KernelSU-Next ${KSUN_TAG} (KSU_VERSION=${KVERNUM}, ref=${KSUNEXT_REF:0:12})"
+  KSUN_SHA="$(git -C "$KSUNEXT_DIR" rev-parse --short HEAD)"
+  log "KernelSU-Next ${KSUN_TAG} (KSU_VERSION=${KVERNUM}, ref=${KSUN_SHA})"
 
   rm -rf "${KERNEL_DIR}/drivers/kernelsu"
   cp -a "${KSUNEXT_DIR}/kernel" "${KERNEL_DIR}/drivers/kernelsu"
