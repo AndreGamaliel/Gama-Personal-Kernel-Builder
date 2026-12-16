@@ -135,7 +135,7 @@ jobs:
       - name: Build ${{ matrix.variant }} kernel (${{ inputs.lto }} LTO, ${{ inputs.hz }}Hz)
         run: |
           set -euo pipefail
-          ./scripts/local_build.sh "${{ matrix.variant }}" \
+          nice -n 10 ./scripts/local_build.sh "${{ matrix.variant }}" \
             --clang "${{ inputs.clang }}" \
             --lto "${{ inputs.lto }}" \
             --hz "${{ inputs.hz }}" \
