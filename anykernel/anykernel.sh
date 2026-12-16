@@ -93,25 +93,34 @@ if [ -d "/data/adb" ]; then
     [ -f /proc/sys/vm/watermark_boost_factor ] && echo 0 > /proc/sys/vm/watermark_boost_factor 2>/dev/null
     [ -f /proc/sys/vm/workingset_protection ] && echo 1 > /proc/sys/vm/workingset_protection 2>/dev/null
 
-    # 4. ZRAM: switch zram0 to lz4hc (only if supported, not already active, and no backing_dev)
-    if [ -f /sys/block/zram0/comp_algorithm ] && grep -qw lz4hc /sys/block/zram0/comp_algorithm; then
+    # 4. ZRAM: switch zram0 to lz4hc (if supported) else zstd, preserving exact disksize
+    if [ -f /sys/block/zram0/comp_algorithm ]; then
         cur_alg=$(cat /sys/block/zram0/comp_algorithm 2>/dev/null)
+        target_alg=""
+        for cand in lz4hc zstd; do
+            if grep -qw "$cand" /sys/block/zram0/comp_algorithm; then
+                target_alg="$cand"
+                break
+            fi
+        done
         bdev=$(cat /sys/block/zram0/backing_dev 2>/dev/null || echo none)
         orig_sz=$(cat /sys/block/zram0/disksize 2>/dev/null || echo 0)
-        case "$cur_alg" in
-            *"[lz4hc]"*) ;;
-            *)
-                if [ "$bdev" = "none" ] && [ "$orig_sz" -gt 0 ] 2>/dev/null; then
-                    if swapoff /dev/block/zram0 2>/dev/null; then
-                        echo 1 > /sys/block/zram0/reset 2>/dev/null
-                        echo lz4hc > /sys/block/zram0/comp_algorithm 2>/dev/null
-                        echo "$orig_sz" > /sys/block/zram0/disksize 2>/dev/null
-                        mkswap /dev/block/zram0 >/dev/null 2>&1
-                        swapon /dev/block/zram0 2>/dev/null
+        if [ -n "$target_alg" ]; then
+            case "$cur_alg" in
+                *"[${target_alg}]"*) ;;
+                *)
+                    if [ "$bdev" = "none" ] && [ "$orig_sz" -gt 0 ] 2>/dev/null; then
+                        if swapoff /dev/block/zram0 2>/dev/null; then
+                            echo 1 > /sys/block/zram0/reset 2>/dev/null
+                            echo "$target_alg" > /sys/block/zram0/comp_algorithm 2>/dev/null
+                            echo "$orig_sz" > /sys/block/zram0/disksize 2>/dev/null
+                            mkswap /dev/block/zram0 >/dev/null 2>&1
+                            swapon /dev/block/zram0 2>/dev/null
+                        fi
                     fi
-                fi
-                ;;
-        esac
+                    ;;
+            esac
+        fi
     fi
 ) &
 EOF
