@@ -30,7 +30,7 @@
 | `configs/droidspaces.fragment` | Official GKI-safe Droidspaces options (`SYSVIPC`, `POSIX_MQUEUE`, `IPC/PID/UTS/NET/USER_NS`, `DEVTMPFS`, `OVERLAY_FS`, `MACVLAN`, `IP6_NF_NAT`, `IP_SET`, `NETFILTER_XT_*`, `TMPFS_POSIX_ACL/XATTR`). |
 | `configs/nomount.fragment` | `CONFIG_NOMOUNT=y` (built-in NoMount `v2.3.1`, staged into `fs/nomount/`). |
 | `configs/ksunext_susfs.fragment` | Built-in `CONFIG_KSU=y` + `CONFIG_KSU_SUSFS=y` options (`ksunext` variant only). |
-| `anykernel/anykernel.sh` | POCO F7 (`onyx`) installer using AK3 `20261027` **uppercase** vars, `6.6.*` kernel guard, and auto-install of `/data/adb/service.d/99-justthetip-adios.sh`. |
+| `anykernel/anykernel.sh` | POCO F7 (`onyx`) installer using AK3 `20261027` **uppercase** vars, `6.6.*` kernel guard, and auto-install of `/data/adb/service.d/99-justthetip-tuning.sh` (ADIOS, UFS, BBRv3 TCP, VM, ZRAM `lz4hc`). |
 
 ---
 
