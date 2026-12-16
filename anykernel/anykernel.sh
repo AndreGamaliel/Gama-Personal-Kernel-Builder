@@ -3,7 +3,7 @@
 
 ### AnyKernel setup
 properties() { '
-kernel.string=Luminaire-personal — POCO F7 (onyx) HOS4 GKI 6.6
+kernel.string=JustTheTip — POCO F7 (onyx) HOS4 GKI 6.6
 do.devicecheck=0
 do.modules=0
 do.systemless=0
@@ -32,7 +32,7 @@ NO_MAGISK_CHECK=1;
 kernel_version=$(uname -r)
 
 ui_print " "
-ui_print " Luminaire-personal — POCO F7 (onyx) HOS4 GKI 6.6"
+ui_print " JustTheTip — POCO F7 (onyx) HOS4 GKI 6.6"
 ui_print " Running : $kernel_version"
 ui_print " "
 
@@ -57,9 +57,10 @@ fi
 # Auto-install KSU/Magisk service.d script to apply ADIOS after HyperOS post_boot
 if [ -d "/data/adb" ]; then
     mkdir -p /data/adb/service.d 2>/dev/null
-    cat << 'EOF' > /data/adb/service.d/99-luminaire-adios.sh
+    rm -f /data/adb/service.d/99-luminaire-adios.sh 2>/dev/null
+    cat << 'EOF' > /data/adb/service.d/99-justthetip-adios.sh
 #!/system/bin/sh
-# Installed by Luminaire-personal AnyKernel3 flasher.
+# Installed by JustTheTip AnyKernel3 flasher.
 # Re-applies ADIOS I/O scheduler after HyperOS vendor post_boot scripts finish.
 (
     i=0
@@ -74,8 +75,8 @@ if [ -d "/data/adb" ]; then
     done
 ) &
 EOF
-    chmod 0755 /data/adb/service.d/99-luminaire-adios.sh 2>/dev/null
-    ui_print " Installed /data/adb/service.d/99-luminaire-adios.sh (ADIOS on boot)"
+    chmod 0755 /data/adb/service.d/99-justthetip-adios.sh 2>/dev/null
+    ui_print " Installed /data/adb/service.d/99-justthetip-adios.sh (ADIOS on boot)"
 else
     ui_print " Note: /data/adb not accessible; skipped ADIOS service.d install"
 fi

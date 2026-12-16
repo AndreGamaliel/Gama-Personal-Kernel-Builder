@@ -2,12 +2,11 @@
 # Run ./scripts/fetch_sources.sh when you are ready to download these into .build/.
 # Any variable here can be overridden via environment variables.
 
-# ── Kernel Source: ACK android15-6.6-lts (personal fork of LuminaireKernel-6.6)
-# Fork of chainonyourdoor/LuminaireKernel-6.6 (Google ACK android15-6.6-lts).
-# Pinned to exact verified 6.6.165 commit (override KERNEL_COMMON_URL/REF via env if needed).
-KERNEL_COMMON_URL="https://github.com/AndreGamaliel/LuminaireKernel-6.6.git"
+# ── Kernel Source: Clean ACK android15-6.6-lts (standalone JustTheTip-6.6 repo)
+# Pristine snapshot of official Google ACK android15-6.6-lts (Linux 6.6.165, upstream 212c9ae8e217).
+KERNEL_COMMON_URL="https://github.com/AndreGamaliel/JustTheTip-6.6.git"
 KERNEL_COMMON_BRANCH="android15-6.6-lts"
-KERNEL_COMMON_REF="212c9ae8e217ddecb897bcd3d994c564b3103e97"
+KERNEL_COMMON_REF="7c2b85f801063b46ac5f33052c11e6cc62e5bb34"
 KERNEL_COMMON_VERSION="6.6.165"
 
 # ── KernelSU-Next ("Wild" pershoot dev-susfs fork, built-in SUSFS) ───────────
@@ -35,6 +34,6 @@ ANYKERNEL_REPO="https://github.com/osm0sis/AnyKernel3.git"
 ANYKERNEL_BRANCH="master"
 
 # ── Default Build Metadata ───────────────────────────────────────────────────
-DEFAULT_KERNEL_NAME="-Luminaire-personal"
+DEFAULT_KERNEL_NAME="-JustTheTip"
 DEFAULT_BUILD_USER="gamaliel"
 DEFAULT_BUILD_HOST="gama-builder"

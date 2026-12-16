@@ -6,10 +6,10 @@ Every build is automatically verified against the official ACK `android/abi_gki_
 
 ---
 
-## Kernel Features (`6.6.165-Luminaire-personal`)
+## Kernel Features (`6.6.165-JustTheTip`)
 
 ### Core & Compatibility
-- **Base:** Clean ACK `android15-6.6-lts` (`6.6.165` @ `212c9ae8e217`) via [`AndreGamaliel/LuminaireKernel-6.6`](https://github.com/AndreGamaliel/LuminaireKernel-6.6) (mirror of Google ACK via [`chainonyourdoor/LuminaireKernel-6.6`](https://github.com/chainonyourdoor/LuminaireKernel-6.6))
+- **Base:** Clean ACK `android15-6.6-lts` (`6.6.165`, upstream `212c9ae8e217`) via standalone repo [`AndreGamaliel/JustTheTip-6.6`](https://github.com/AndreGamaliel/JustTheTip-6.6)
 - **KMI Safety:** Preserves `module_layout = 0x4e276f37`, stock kCFI/hardening, and all `9,365` GKI `vmlinux` exports (`patches/05-gki-protect-no-module-exports.patch`)
 - **Timer / LTO / ZRAM:** `300Hz` (`CONFIG_HZ=300`), ThinLTO (`CONFIG_LTO_CLANG_THIN=y`; `--lto full` supported on 16+ GB RAM hosts), `CONFIG_CRYPTO_LZ4HC=y` (`lz4hc` default) + `CONFIG_CRYPTO_ZSTD=y`, `CONFIG_CRYPTO_AES_ARM64_CE_CCM=y`
 - **Scheduler & Governor:** Native stock GKI (uses Qualcomm's native `sched-walt` from stock HOS4 `vendor_dlkm`)
@@ -76,11 +76,11 @@ Verify your environment:
 ```
 
 ### 2. Fetch Pinned Sources
-Downloads the pinned ACK `android15-6.6-lts` kernel source (`AndreGamaliel/LuminaireKernel-6.6` @ `212c9ae8e217`), KernelSU-Next, SuSFS, Baseband Guard, NoMount `v2.3.1`, and AnyKernel3 into `.build/`:
+Downloads the pinned ACK `android15-6.6-lts` kernel source (`AndreGamaliel/JustTheTip-6.6` @ `7c2b85f80106`), KernelSU-Next, SuSFS, Baseband Guard, NoMount `v2.3.1`, and AnyKernel3 into `.build/`:
 ```bash
 ./scripts/fetch_sources.sh
 ```
-*(Need to pull directly from upstream instead of the fork? Run `KERNEL_COMMON_URL="https://github.com/chainonyourdoor/LuminaireKernel-6.6.git" ./scripts/fetch_sources.sh`.)*
+*(Need to pull directly from Google AOSP instead? Run `KERNEL_COMMON_URL="https://android.googlesource.com/kernel/common" KERNEL_COMMON_REF="" ./scripts/fetch_sources.sh --only kernel`.)*
 
 ### 3. Build & Package
 Optional fast dry-run (applies all patches, addons, and Kconfig without compiling):
@@ -101,14 +101,14 @@ Full build + `System.map` verification + 9,365-symbol GKI KMI gate + AnyKernel3 
 ```bash
 ./scripts/local_build.sh ksunext \
   --clang system \          # system | neutron | aosp | cirrus | weebx | zyc
-  --name -Luminaire-personal \
+  --name -JustTheTip \
   --lto thin \              # thin (default) | full (needs 16+ GB RAM) | none
   --hz 300 \                # 300 (default) | 250 | 500 | 1000 | 100
   --jobs "$(nproc)"         # e.g. 28 on Xeon E5-2690 v4
 ```
 Feature toggles: `--no-droidspaces`, `--no-nomount`, `--no-rekernel`, `--no-bbg`, `--no-boeffla`, `--clean`, `--patch-only`.
 
-Flashable output zip and `.sha256` are written to `out/release/Luminaire-personal-<variant>-6.6.165-<timestamp>.zip`.
+Flashable output zip and `.sha256` are written to `out/release/JustTheTip-<variant>-6.6.165-<timestamp>.zip`.
 
 ---
 

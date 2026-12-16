@@ -7,8 +7,8 @@
 ## 1. Project Goal & Target Hardware
 - **Device:** Xiaomi POCO F7 / Redmi Turbo 4 Pro (`onyx`, Qualcomm SM8735 / Snapdragon 8s Gen 4)
 - **Target ROM:** HyperOS 4 (HOS4) — stock `vendor_boot`, `vendor_dlkm` (including native Qualcomm `sched-walt.ko`), and `system_dlkm` (`zram.ko`, etc.) remain **untouched**. Only `boot` (`Image`) is flashed via AnyKernel3.
-- **Kernel Base:** Clean ACK `android15-6.6-lts` (`Linux 6.6.165`, commit `212c9ae8e217ddecb897bcd3d994c564b3103e97`) from personal fork `https://github.com/AndreGamaliel/LuminaireKernel-6.6.git` (single branch `android15-6.6-lts`; mirror of Google ACK).
-- **Kernel Name:** `6.6.165-Luminaire-personal` (`CONFIG_LOCALVERSION="-Luminaire-personal"`, `CONFIG_LOCALVERSION_AUTO=n`, `LOCALVERSION=""` passed to `make` to suppress trailing `+`).
+- **Kernel Base:** Clean ACK `android15-6.6-lts` (`Linux 6.6.165`, upstream `212c9ae8e217`) from standalone repo `https://github.com/AndreGamaliel/JustTheTip-6.6.git` (single branch `android15-6.6-lts`, commit `7c2b85f801063b46ac5f33052c11e6cc62e5bb34`).
+- **Kernel Name:** `6.6.165-JustTheTip` (`CONFIG_LOCALVERSION="-JustTheTip"`, `CONFIG_LOCALVERSION_AUTO=n`, `LOCALVERSION=""` passed to `make` to suppress trailing `+`).
 - **Builder Repo:** `https://github.com/AndreGamaliel/Gama-Personal-Kernel-Builder` (local builds only — no GitHub Actions CI).
 - **Non-Goals (Intentional):** No CLO merge (pure ACK GKI for HOS4 KMI safety), no custom CPU scheduler/governor (keeps native Qualcomm WALT from `vendor_dlkm`), no in-kernel bypass charging (handled via root/app).
 
@@ -30,7 +30,7 @@
 | `configs/droidspaces.fragment` | Official GKI-safe Droidspaces options (`SYSVIPC`, `POSIX_MQUEUE`, `IPC/PID/UTS/NET/USER_NS`, `DEVTMPFS`, `OVERLAY_FS`, `MACVLAN`, `IP6_NF_NAT`, `IP_SET`, `NETFILTER_XT_*`, `TMPFS_POSIX_ACL/XATTR`). |
 | `configs/nomount.fragment` | `CONFIG_NOMOUNT=y` (built-in NoMount `v2.3.1`, staged into `fs/nomount/`). |
 | `configs/ksunext_susfs.fragment` | Built-in `CONFIG_KSU=y` + `CONFIG_KSU_SUSFS=y` options (`ksunext` variant only). |
-| `anykernel/anykernel.sh` | POCO F7 (`onyx`) installer using AK3 `20261027` **uppercase** vars, `6.6.*` kernel guard, and auto-install of `/data/adb/service.d/99-luminaire-adios.sh`. |
+| `anykernel/anykernel.sh` | POCO F7 (`onyx`) installer using AK3 `20261027` **uppercase** vars, `6.6.*` kernel guard, and auto-install of `/data/adb/service.d/99-justthetip-adios.sh`. |
 
 ---
 
@@ -115,6 +115,6 @@
    ```
 5. **Copy finished zip back to Windows easily** (from inside WSL2):
    ```bash
-   cp out/release/Luminaire-personal-*.zip /mnt/c/Users/<YourWindowsUser>/Downloads/
+   cp out/release/JustTheTip-*.zip /mnt/c/Users/<YourWindowsUser>/Downloads/
    ```
-Output flashable zip: `out/release/Luminaire-personal-<variant>-6.6.165-<timestamp>.zip` (+ `.sha256`).
+Output flashable zip: `out/release/JustTheTip-<variant>-6.6.165-<timestamp>.zip` (+ `.sha256`).
