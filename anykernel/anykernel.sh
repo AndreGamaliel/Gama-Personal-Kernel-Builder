@@ -54,6 +54,32 @@ else
     write_boot
 fi
 
+# Auto-install KSU/Magisk service.d script to apply ADIOS after HyperOS post_boot
+if [ -d "/data/adb" ]; then
+    mkdir -p /data/adb/service.d 2>/dev/null
+    cat << 'EOF' > /data/adb/service.d/99-luminaire-adios.sh
+#!/system/bin/sh
+# Installed by Luminaire-personal AnyKernel3 flasher.
+# Re-applies ADIOS I/O scheduler after HyperOS vendor post_boot scripts finish.
+(
+    i=0
+    while [ "$(getprop sys.boot_completed)" != "1" ] && [ "$i" -lt 60 ]; do
+        sleep 2
+        i=$((i + 1))
+    done
+    sleep 5
+    for q in /sys/block/sd*/queue/scheduler /sys/block/mmcblk*/queue/scheduler /sys/block/nvme*/queue/scheduler; do
+        [ -f "$q" ] || continue
+        grep -qw adios "$q" && echo adios > "$q" 2>/dev/null
+    done
+) &
+EOF
+    chmod 0755 /data/adb/service.d/99-luminaire-adios.sh 2>/dev/null
+    ui_print " Installed /data/adb/service.d/99-luminaire-adios.sh (ADIOS on boot)"
+else
+    ui_print " Note: /data/adb not accessible; skipped ADIOS service.d install"
+fi
+
 ui_print " "
 ui_print " Done! Reboot to load the new kernel."
 ui_print " "
