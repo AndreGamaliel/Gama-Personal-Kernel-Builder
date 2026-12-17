@@ -133,6 +133,7 @@ fetch_nomount() {
 
 fetch_anykernel() {
   local dir="${BUILD_ROOT}/AnyKernel3"
+  local arm64_dir="${BUILD_ROOT}/AnyKernel3-arm64-tools"
   if [[ ! -d "${dir}/.git" ]]; then
     log "Cloning AnyKernel3..."
     git clone --depth=1 -b "$ANYKERNEL_BRANCH" "$ANYKERNEL_REPO" "$dir"
@@ -141,7 +142,24 @@ fetch_anykernel() {
     git -C "$dir" fetch --depth=1 origin "$ANYKERNEL_BRANCH"
     git -C "$dir" reset --hard "origin/${ANYKERNEL_BRANCH}"
   fi
-  log "AnyKernel3 ready at ${dir}"
+
+  # Overlay official arm64-tools binaries (SM8735/onyx is ARM64-only; 32-bit
+  # busybox fails with "Busybox setup failed" in OrangeFox/TWRP recovery).
+  if [[ ! -d "${arm64_dir}/.git" ]]; then
+    log "Cloning AnyKernel3 arm64-tools..."
+    git clone --depth=1 -b arm64-tools "$ANYKERNEL_REPO" "$arm64_dir"
+  else
+    log "Updating AnyKernel3 arm64-tools..."
+    git -C "$arm64_dir" fetch --depth=1 origin arm64-tools
+    git -C "$arm64_dir" reset --hard origin/arm64-tools
+  fi
+  for bin in busybox fec httools_static lptools_static magiskboot magiskpolicy snapshotupdater_static; do
+    if [[ -f "${arm64_dir}/${bin}" ]]; then
+      cp -f "${arm64_dir}/${bin}" "${dir}/tools/${bin}"
+      chmod 755 "${dir}/tools/${bin}"
+    fi
+  done
+  log "AnyKernel3 ready at ${dir} (with arm64-tools)"
 }
 
 case "$ONLY" in
