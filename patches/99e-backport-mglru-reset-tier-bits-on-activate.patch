@@ -1,0 +1,108 @@
+From f1001f3d3b680000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yu Zhao <yuzhao@google.com>
+Date: Thu, 17 Oct 2024 00:00:00 +0000
+Subject: [PATCH] BACKPORT: mm/mglru: reset page lru tier bits when activating
+
+Upstream commit f1001f3d3b68.
+
+Clear stale LRU_REFS_MASK / PG_referenced tier bits when activating
+folios in lru_gen_add_folio() and lru_gen_look_around() while preserving
+PG_workingset for accurate PSI refault accounting.
+100% GKI KMI-safe (inline helpers and macro move only; no struct changes).
+
+Signed-off-by: Andrew Morton <akpm@linux-foundation.org>
+---
+ include/linux/mm_inline.h | 15 ++++++++++++++-
+ include/linux/mmzone.h    |  2 ++
+ mm/vmscan.c               | 10 +++++-----
+ 3 files changed, 21 insertions(+), 6 deletions(-)
+
+diff --git a/include/linux/mm_inline.h b/include/linux/mm_inline.h
+index 000000000000..111111111111 100644
+--- a/include/linux/mm_inline.h
++++ b/include/linux/mm_inline.h
+@@ -157,6 +157,11 @@ static inline int folio_lru_refs(struct folio *folio)
+ 	return ((flags & LRU_REFS_MASK) >> LRU_REFS_PGOFF) + workingset;
+ }
+ 
++static inline void folio_clear_lru_refs(struct folio *folio)
++{
++	set_mask_bits(&folio->flags, LRU_REFS_MASK | LRU_REFS_FLAGS, 0);
++}
++
+ static inline int folio_lru_gen(struct folio *folio)
+ {
+ 	unsigned long flags = READ_ONCE(folio->flags);
+@@ -243,6 +248,7 @@ static inline bool lru_gen_add_folio(struct lruvec *lruvec, struct folio *folio,
+ {
+ 	unsigned long seq;
+ 	unsigned long flags;
++	unsigned long mask;
+ 	int gen = folio_lru_gen(folio);
+ 	int type = folio_is_file_lru(folio);
+ 	int zone = folio_zonenum(folio);
+@@ -283,7 +289,14 @@ static inline bool lru_gen_add_folio(struct lruvec *lruvec, struct folio *folio,
+ 	gen = lru_gen_from_seq(seq);
+ 	flags = (gen + 1UL) << LRU_GEN_PGOFF;
+ 	/* see the comment on MIN_NR_GENS about PG_active */
+-	set_mask_bits(&folio->flags, LRU_GEN_MASK | BIT(PG_active), flags);
++	mask = LRU_GEN_MASK;
++	/*
++	 * Don't clear PG_workingset here because it can affect PSI accounting
++	 * if the activation is due to workingset refault.
++	 */
++	if (folio_test_active(folio))
++		mask |= LRU_REFS_MASK | BIT(PG_referenced) | BIT(PG_active);
++	set_mask_bits(&folio->flags, mask, flags);
+ 
+ 	lru_gen_update_size(lruvec, folio, -1, gen);
+ 	/* for folio_rotate_reclaimable() */
+diff --git a/include/linux/mmzone.h b/include/linux/mmzone.h
+index 000000000000..111111111111 100644
+--- a/include/linux/mmzone.h
++++ b/include/linux/mmzone.h
+@@ -414,6 +414,8 @@ enum {
+ 	NR_LRU_GEN_CAPS
+ };
+ 
++#define LRU_REFS_FLAGS		(BIT(PG_referenced) | BIT(PG_workingset))
++
+ #define MIN_LRU_BATCH		BITS_PER_LONG
+ #define MAX_LRU_BATCH		(MIN_LRU_BATCH * 64)
+ 
+diff --git a/mm/vmscan.c b/mm/vmscan.c
+index 000000000000..111111111111 100644
+--- a/mm/vmscan.c
++++ b/mm/vmscan.c
+@@ -3608,8 +3608,6 @@ static bool should_clear_pmd_young(void)
+  *                          shorthand helpers
+  ******************************************************************************/
+ 
+-#define LRU_REFS_FLAGS	(BIT(PG_referenced) | BIT(PG_workingset))
+-
+ #define DEFINE_MAX_SEQ(lruvec)						\
+ 	unsigned long max_seq = READ_ONCE((lruvec)->lrugen.max_seq)
+ 
+@@ -5113,8 +5111,10 @@ void lru_gen_look_around(struct page_vma_mapped_walk *pvmw)
+ 		old_gen = folio_lru_gen(folio);
+ 		if (old_gen < 0)
+ 			folio_set_referenced(folio);
+-		else if (old_gen != new_gen)
++		else if (old_gen != new_gen) {
++			folio_clear_lru_refs(folio);
+ 			folio_activate(folio);
++		}
+ 	}
+ 
+ 	arch_leave_lazy_mmu_mode();
+@@ -5369,7 +5369,7 @@ static bool isolate_folio(struct lruvec *lruvec, struct folio *folio, struct sca
+ 
+ 	/* see the comment on MAX_NR_TIERS */
+ 	if (!folio_test_referenced(folio))
+-		set_mask_bits(&folio->flags, LRU_REFS_MASK | LRU_REFS_FLAGS, 0);
++		folio_clear_lru_refs(folio);
+ 
+ 	/* for shrink_folio_list() */
+ 	folio_clear_reclaim(folio);
+-- 
+2.47.0

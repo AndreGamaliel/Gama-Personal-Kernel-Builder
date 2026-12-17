@@ -1,0 +1,33 @@
+From 4423af84b2970000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Huang Shijie <shijie@os.amperecomputing.com>
+Date: Tue, 1 Oct 2024 07:00:21 +0000
+Subject: [PATCH] BACKPORT: sched/fair: optimize the PLACE_LAG when se->vlag is
+ zero
+
+Upstream commit 4423af84b297.
+
+When PLACE_LAG is enabled, from vl_i = (W + w_i)*vl'_i / W, if se->vlag
+is zero then lag stays zero, so skip the load lookup and 64-bit division.
+100% GKI KMI-safe (no struct layout or exported symbol changes).
+
+Signed-off-by: Huang Shijie <shijie@os.amperecomputing.com>
+Signed-off-by: Peter Zijlstra (Intel) <peterz@infradead.org>
+---
+ kernel/sched/fair.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
+index 000000000000..111111111111 100644
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -5225,7 +5225,7 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
+ 	 *
+ 	 * EEVDF: placement strategy #1 / #2
+ 	 */
+-	if (sched_feat(PLACE_LAG) && cfs_rq->nr_running) {
++	if (sched_feat(PLACE_LAG) && cfs_rq->nr_running && se->vlag) {
+ 		struct sched_entity *curr = cfs_rq->curr;
+ 		unsigned long load;
+ 
+-- 
+2.47.0

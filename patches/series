@@ -1,4 +1,4 @@
-# patches/series — Applied in order onto pinned ACK android15-6.6-lts (6.6.164).
+# patches/series — Applied in order onto pinned ACK android15-6.6-lts (6.6.165).
 # Strictly checked with `git apply --check` (zero fuzz) before applying.
 #
 # Columns: <patch-file> <config-switch-or-dash> <System.map-probe-symbol-or-dash>
@@ -36,3 +36,11 @@
 99a-backport-pipe-read-wake.patch           -                         -
 # 11) MM/COW remove redundant lru_add_drain() calls (1aa43598c03b + COW pre-check)
 99b-backport-cow-lru-drain.patch            -                         -
+# 12-13) EEVDF: PLACE_LAG zero-vlag fastpath (4423af84b297) + prioritize eligible task migration (873199d27bb2)
+99c-backport-eevdf-place-lag-fastpath.patch           -               -
+99d-backport-eevdf-prioritize-eligible-migrate.patch  -               -
+# 14-15) MGLRU: reset LRU tier bits on activate (f1001f3d3b68) + try_to_inc_min_seq early return (526660b950a4)
+99e-backport-mglru-reset-tier-bits-on-activate.patch  -               -
+99f-backport-mglru-try-to-inc-min-seq-fastpath.patch  -               -
+# 16) ZSTD: upgrade in-kernel lib/zstd v1.5.2 -> v1.5.7 (65d1f5507ed2, GKI KMI-safe)
+99g-backport-zstd-1.5.7.patch                         CONFIG_ZSTD_COMPRESS -

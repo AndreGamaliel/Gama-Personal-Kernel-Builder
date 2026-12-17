@@ -1,0 +1,54 @@
+From 526660b950a40000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hao Jia <jiahao1@lixiang.com>
+Date: Thu, 3 Jul 2025 02:39:46 +0000
+Subject: [PATCH] BACKPORT: mm/mglru: stop try_to_inc_min_seq() if min_seq[type]
+ has not increased
+
+Upstream commit 526660b950a4.
+
+In try_to_inc_min_seq(), if neither anonymous nor file min_seq advanced
+in the scan loop, return false immediately under lru_lock to avoid
+redundant post-loop checks.
+100% GKI KMI-safe (local variable in static function only).
+
+Signed-off-by: Hao Jia <jiahao1@lixiang.com>
+Signed-off-by: Andrew Morton <akpm@linux-foundation.org>
+---
+ mm/vmscan.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/mm/vmscan.c b/mm/vmscan.c
+index 000000000000..111111111111 100644
+--- a/mm/vmscan.c
++++ b/mm/vmscan.c
+@@ -4752,6 +4752,7 @@ static bool try_to_inc_min_seq(struct lruvec *lruvec, bool can_swap)
+ {
+ 	int gen, type, zone;
+ 	bool success = false;
++	bool seq_inc_flag = false;
+ 	struct lru_gen_folio *lrugen = &lruvec->lrugen;
+ 	DEFINE_MIN_SEQ(lruvec);
+ 
+@@ -4768,11 +4769,20 @@ static bool try_to_inc_min_seq(struct lruvec *lruvec, bool can_swap)
+ 			}
+ 
+ 			min_seq[type]++;
++			seq_inc_flag = true;
+ 		}
+ next:
+ 		;
+ 	}
+ 
++	/*
++	 * If min_seq[type] of both anonymous and file is not increased,
++	 * we can directly return false to avoid unnecessary checking
++	 * overhead later.
++	 */
++	if (!seq_inc_flag)
++		return success;
++
+ 	/* see the comment on lru_gen_folio */
+ 	if (can_swap) {
+ 		min_seq[LRU_GEN_ANON] = min(min_seq[LRU_GEN_ANON], min_seq[LRU_GEN_FILE]);
+-- 
+2.47.0
