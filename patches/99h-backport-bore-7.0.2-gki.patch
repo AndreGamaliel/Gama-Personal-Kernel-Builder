@@ -1333,7 +1333,7 @@ index 55df2a8f0..2d8732c47 100644
  	for_each_sched_entity(se) {
  		cfs_rq = cfs_rq_of(se);
  		dequeue_entity(cfs_rq, se, flags);
-@@ -8449,6 +8521,18 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
+@@ -8449,6 +8521,19 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
  	if (ignore)
  		return;
  
@@ -1341,18 +1341,19 @@ index 55df2a8f0..2d8732c47 100644
 +	if (sched_feat(RUN_TO_PARITY) &&
 +	    static_branch_unlikely(&sched_bore_key) &&
 +	    static_branch_likely(&sched_burst_protect_slice_cond_key) &&
++	    se->vlag == se->deadline &&
 +	    (static_branch_unlikely(&sched_burst_protect_slice_prefer_key)
 +		? (pse->load.weight > se->load.weight)
 +		: (pse->load.weight >= se->load.weight)) &&
 +	    entity_eligible(cfs_rq, pse) &&
 +	    (entity_before(pse, se) || !entity_eligible(cfs_rq, se)))
-+		se->vlag = se->deadline + 1;
++		se->vlag = 0;
 +#endif /* CONFIG_SCHED_BORE */
 +
  	/*
  	 * XXX pick_eevdf(cfs_rq) != se ?
  	 */
-@@ -8679,16 +8763,25 @@ static void yield_task_fair(struct rq *rq)
+@@ -8679,16 +8764,25 @@ static void yield_task_fair(struct rq *rq)
  	/*
  	 * Are we the only task in the tree?
  	 */
@@ -1378,7 +1379,7 @@ index 55df2a8f0..2d8732c47 100644
  	/*
  	 * Tell update_rq_clock() that we've just updated,
  	 * so we don't do microscopic update in schedule()
-@@ -12994,6 +13087,10 @@ static void switched_from_fair(struct rq *rq, struct task_struct *p)
+@@ -12994,6 +13088,10 @@ static void switched_from_fair(struct rq *rq, struct task_struct *p)
  static void switched_to_fair(struct rq *rq, struct task_struct *p)
  {
  	attach_task_cfs_rq(p);
