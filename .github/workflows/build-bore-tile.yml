@@ -1,0 +1,101 @@
+name: Build JustTheTip BORE Quick Settings Tile APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "APK version name"
+        required: false
+        default: "1.0.0"
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate preinstalled Android SDK tools
+        id: sdk
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BT="$(ls -d "$SDK"/build-tools/* | sort -V | tail -n1)"
+          PLAT="$(ls -d "$SDK"/platforms/android-* | sort -V | tail -n1)"
+          echo "sdk=$SDK" >> "$GITHUB_OUTPUT"
+          echo "bt=$BT" >> "$GITHUB_OUTPUT"
+          echo "plat=$PLAT" >> "$GITHUB_OUTPUT"
+          echo "Using build-tools: $BT"
+          echo "Using platform:    $PLAT"
+
+      - name: Compile, package, align, and sign APK
+        env:
+          BT: ${{ steps.sdk.outputs.bt }}
+          PLAT: ${{ steps.sdk.outputs.plat }}
+          VER: ${{ inputs.version_name || '1.0.0' }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/bore-tile-build"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"/{res-flat,gen,classes,dex,out}
+
+          # 1. Compile Android resources
+          "$BT/aapt2" compile --dir bore-tile/res -o "$WORK/res-flat/resources.zip"
+
+          # 2. Link resources & generate R.java + unaligned APK
+          "$BT/aapt2" link \
+            -I "$PLAT/android.jar" \
+            --manifest bore-tile/AndroidManifest.xml \
+            --java "$WORK/gen" \
+            --version-name "$VER" \
+            --auto-add-overlay \
+            -o "$WORK/unsigned.apk" \
+            "$WORK/res-flat/resources.zip"
+
+          # 3. Compile Java sources
+          find bore-tile/src "$WORK/gen" -name '*.java' > "$WORK/sources.txt"
+          javac --release 11 \
+            -classpath "$PLAT/android.jar" \
+            -d "$WORK/classes" \
+            @"$WORK/sources.txt"
+
+          # 4. Convert .class to classes.dex
+          "$BT/d8" --release --min-api 29 \
+            --lib "$PLAT/android.jar" \
+            --output "$WORK/dex" \
+            $(find "$WORK/classes" -name '*.class')
+
+          # 5. Add classes.dex into APK
+          cp "$WORK/unsigned.apk" "$WORK/with-dex.apk"
+          (cd "$WORK/dex" && zip -qj "$WORK/with-dex.apk" classes.dex)
+
+          # 6. Align APK
+          "$BT/zipalign" -f -p 4 "$WORK/with-dex.apk" "$WORK/aligned.apk"
+
+          # 7. Sign APK (v1 + v2 + v3)
+          keytool -genkeypair -noprompt \
+            -keystore "$WORK/justthetip.keystore" \
+            -alias justthetip \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass justthetip123 -keypass justthetip123 \
+            -dname "CN=JustTheTip, OU=Kernel, O=Gama, L=ID, S=ID, C=ID"
+
+          APK_NAME="JustTheTip-BORE-Tile-v${VER}.apk"
+          "$BT/apksigner" sign \
+            --ks "$WORK/justthetip.keystore" \
+            --ks-key-alias justthetip \
+            --ks-pass pass:justthetip123 \
+            --key-pass pass:justthetip123 \
+            --out "$WORK/out/$APK_NAME" \
+            "$WORK/aligned.apk"
+
+          # 8. Verify signature and emit checksum
+          "$BT/apksigner" verify --verbose "$WORK/out/$APK_NAME"
+          (cd "$WORK/out" && sha256sum "$APK_NAME" > "${APK_NAME}.sha256")
+          ls -lh "$WORK/out"
+
+      - name: Upload JustTheTip BORE Tile APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: JustTheTip-BORE-Tile-APK
+          path: ${{ runner.temp }}/bore-tile-build/out/*
+          retention-days: 30

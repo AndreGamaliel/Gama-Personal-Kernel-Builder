@@ -57,6 +57,10 @@ CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y
 # ── Kcompressd 0.5 (offloads ZRAM compression out of kswapd; vm.kcompressd) ──
 CONFIG_KCOMPRESSD=y
 
+# ── BORE CPU Scheduler v7.0.2 (GKI KMI-safe; boots OFF, toggled via sysctl) ──
+CONFIG_SCHED_BORE=y
+CONFIG_MIN_BASE_SLICE_NS=2000000
+
 # ── TTL / Hop-Limit Netfilter Targets (tethering/hotspot normalization) ──────
 CONFIG_NETFILTER_XT_TARGET_HL=y
 CONFIG_IP_NF_TARGET_TTL=y
