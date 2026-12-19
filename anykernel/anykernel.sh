@@ -153,7 +153,6 @@ start_bore_watcher() {
     fi
 
     (
-        echo $$ > "$BORE_PID_FILE" 2>/dev/null
         while true; do
             mode=$(read_bore_mode)
             case "$mode" in
@@ -183,6 +182,7 @@ start_bore_watcher() {
             esac
         done
     ) </dev/null >/dev/null 2>&1 &
+    echo $! > "$BORE_PID_FILE" 2>/dev/null
 }
 
 print_bore_status() {
