@@ -6,7 +6,7 @@
 # ACK android15-6.6-lts (212c9ae8e217) merged with Linux 6.6.166 (GKI KMI-safe).
 KERNEL_COMMON_URL="https://github.com/AndreGamaliel/JustTheTip-6.6.git"
 KERNEL_COMMON_BRANCH="android15-6.6-lts"
-KERNEL_COMMON_REF="687036aca06d7f931f25cc74feb82757367c0b9f"
+KERNEL_COMMON_REF="7dca5250c0ead0fad02f7b05be5a36605d407f40"
 KERNEL_COMMON_VERSION="6.6.166"
 
 # ── KernelSU-Next ("Wild" pershoot dev-susfs fork, built-in SUSFS) ───────────
