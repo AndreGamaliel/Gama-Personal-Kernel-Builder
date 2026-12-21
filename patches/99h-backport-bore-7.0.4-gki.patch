@@ -1,16 +1,20 @@
 From: Masahito Suzuki <firelzrd@gmail.com>
-Subject: [PATCH] sched/bore: Backport BORE CPU Scheduler v7.0.2 (GKI 6.6 KMI-safe)
+Subject: [PATCH] sched/bore: Backport BORE CPU Scheduler v7.0.4 (GKI 6.6 KMI-safe)
 
-Backport BORE (Burst-Oriented Response Enhancer) v7.0.2 from
-firelzrd/bore-scheduler onto Android15 GKI 6.6.165 with full KMI safety:
+Backport BORE (Burst-Oriented Response Enhancer) v7.0.4 from
+firelzrd/bore-scheduler onto Android15 GKI 6.6.166 with full KMI safety:
 - Stores struct bore_ctx * in task_struct ANDROID_KABI_RESERVE(3) via
   ANDROID_KABI_USE(3, ...) backed by a dedicated kmem_cache (bore_ctx_cachep),
   guarded from genksyms so all 9,370 GKI KMI CRCs remain unchanged.
 - Preserves EXPORT_SYMBOL_GPL(sysctl_sched_base_slice) and stock EEVDF
   scaling when disabled.
+- Fixes Linux 6.6 RUN_TO_PARITY slice cancellation in check_preempt_wakeup()
+  (se->vlag == se->deadline guard + se->vlag = 0).
+- Includes BORE 7.0.4 thread-group subtree cache (has_more_children /
+  update_subtree_cache) and uninterruptible sleep burst preservation in
+  dequeue_task_fair().
 - Boots OFF by default (kernel.sched_bore=0) with static_branch_unlikely
-  fast-path NOPs; toggled live via /proc/sys/kernel/sched_bore (e.g. from
-  HyperOS WildBoost watcher or Quick Settings tile).
+  fast-path NOPs; toggled live via /proc/sys/kernel/sched_bore.
 
 ---
 diff --git a/include/linux/sched.h b/include/linux/sched.h
@@ -64,7 +68,7 @@ index 67f80ac2f..d340f245a 100644
  
 diff --git a/include/linux/sched/bore.h b/include/linux/sched/bore.h
 new file mode 100644
-index 000000000..41d035df9
+index 000000000..f445d407c
 --- /dev/null
 +++ b/include/linux/sched/bore.h
 @@ -0,0 +1,65 @@
@@ -81,7 +85,7 @@ index 000000000..41d035df9
 +
 +#define SCHED_BORE_AUTHOR   "Masahito Suzuki"
 +#define SCHED_BORE_PROGNAME "BORE CPU Scheduler modification (GKI KMI-safe)"
-+#define SCHED_BORE_VERSION  "7.0.2"
++#define SCHED_BORE_VERSION  "7.0.4"
 +
 +extern u8   __read_mostly sched_bore;
 +DECLARE_STATIC_KEY_FALSE(sched_bore_key);
@@ -202,7 +206,7 @@ index 1436f4e6a..9d9922a23 100644
  	}
  	list_del_rcu(&p->thread_group);
 diff --git a/kernel/fork.c b/kernel/fork.c
-index e8faeb7da..b07a3f3bd 100644
+index 336791e13..f4919c4b0 100644
 --- a/kernel/fork.c
 +++ b/kernel/fork.c
 @@ -109,6 +109,10 @@
@@ -249,7 +253,7 @@ index e8faeb7da..b07a3f3bd 100644
  	android_init_vendor_data(tsk, 1);
  	android_init_oem_data(tsk, 1);
  	android_init_dynamic_vendor_data(tsk);
-@@ -2690,6 +2706,11 @@ __latent_entropy struct task_struct *copy_process(
+@@ -2693,6 +2709,11 @@ __latent_entropy struct task_struct *copy_process(
  	p->start_time = ktime_get_ns();
  	p->start_boottime = ktime_get_boottime_ns();
  
@@ -261,7 +265,7 @@ index e8faeb7da..b07a3f3bd 100644
  	/*
  	 * Make it visible to the rest of the system, but dont wake it up yet.
  	 * Need tasklist lock for parent etc handling!
-@@ -2769,7 +2790,11 @@ __latent_entropy struct task_struct *copy_process(
+@@ -2772,7 +2793,11 @@ __latent_entropy struct task_struct *copy_process(
  			 */
  			p->signal->has_child_subreaper = p->real_parent->signal->has_child_subreaper ||
  							 p->real_parent->signal->is_child_subreaper;
@@ -315,13 +319,13 @@ index ff1738cec..e62928037 100644
  obj-$(CONFIG_ANDROID_VENDOR_HOOKS) += vendor_hooks.o
 diff --git a/kernel/sched/bore.c b/kernel/sched/bore.c
 new file mode 100644
-index 000000000..f6f9b4dfa
+index 000000000..1a17a876d
 --- /dev/null
 +++ b/kernel/sched/bore.c
-@@ -0,0 +1,693 @@
+@@ -0,0 +1,703 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
-+ *  Burst-Oriented Response Enhancer (BORE) CPU Scheduler v7.0.2
++ *  Burst-Oriented Response Enhancer (BORE) CPU Scheduler v7.0.4
 + *  Copyright (C) 2021-2025 Masahito Suzuki <firelzrd@gmail.com>
 + *  GKI 6.6 KMI-safe adaptation (kmem_cache + ANDROID_KABI_USE(3))
 + */
@@ -357,6 +361,7 @@ index 000000000..f6f9b4dfa
 +#define MAX_BURST_PENALTY ((40U << 8) - 1)
 +#define BURST_CACHE_SAMPLE_LIMIT 63
 +#define BURST_CACHE_SCAN_LIMIT (BURST_CACHE_SAMPLE_LIMIT * 2)
++#define BURST_CACHE_THREAD_LIMIT 126
 +
 +static u32 bore_reciprocal_lut[BURST_CACHE_SAMPLE_LIMIT + 1];
 +static struct kmem_cache *bore_ctx_cachep __ro_after_init;
@@ -596,16 +601,22 @@ index 000000000..f6f9b4dfa
 +#define for_each_child_task(p, t)	list_for_each_entry_rcu(t, &(p)->children, sibling)
 +#endif
 +
-+static inline u32 count_children_upto2(struct task_struct *p)
++static bool has_more_children(struct task_struct *p, u32 limit)
 +{
-+	struct task_struct *child;
-+	u32 count = 0;
++	struct task_struct *thread = p, *child;
++	u32 count = 0, thread_count = 0;
 +
-+	list_for_each_entry_rcu(child, &p->children, sibling) {
-+		if (++count >= 2)
-+			break;
-+	}
-+	return count;
++	do {
++		for_each_child_task(thread, child) {
++			if (rcu_access_pointer(child->real_parent) != thread)
++				break;
++			if (++count > limit)
++				return true;
++		}
++		thread = next_thread(thread);
++	} while (thread != p && ++thread_count < BURST_CACHE_THREAD_LIMIT);
++
++	return false;
 +}
 +
 +static inline bool burst_cache_expired(struct bore_bc *bc, u64 now)
@@ -630,40 +641,63 @@ index 000000000..f6f9b4dfa
 +	WRITE_ONCE(bc->value, new_bc.value);
 +}
 +
++static void update_subtree_cache(struct task_struct *p, bool use_leaves, u64 now)
++{
++	struct task_struct *leader = p->group_leader, *thread = p, *child;
++	u32 count = 0, total = 0, scan_count = 0, thread_count = 0;
++
++	if (unlikely(!leader || !leader->bore))
++		return;
++
++	do {
++		for_each_child_task(thread, child) {
++			struct task_struct *sample = child;
++			struct task_struct *next_sample;
++
++			if (rcu_access_pointer(child->real_parent) != thread)
++				break;
++			if (count >= BURST_CACHE_SAMPLE_LIMIT)
++				goto done;
++			if (scan_count++ >= BURST_CACHE_SCAN_LIMIT)
++				goto done;
++
++			if (use_leaves) {
++				while ((next_sample = list_first_or_null_rcu(
++						&sample->children, struct task_struct, sibling)))
++					sample = next_sample;
++			}
++
++			if (!task_is_bore_eligible(sample))
++				continue;
++			count++;
++			total += sample->bore->penalty;
++		}
++		thread = next_thread(thread);
++	} while (thread != p && ++thread_count < BURST_CACHE_THREAD_LIMIT);
++done:
++	update_burst_cache(&leader->bore->subtree, leader, count, total, now);
++}
++
 +static u32 inherit_from_parent(struct task_struct *parent,
 +			       u64 clone_flags, u64 now)
 +{
 +	struct bore_bc bc_val;
++	struct task_struct *leader;
 +	struct bore_bc *bc;
 +
 +	if (clone_flags & CLONE_PARENT)
 +		parent = rcu_dereference(parent->real_parent);
 +
-+	if (unlikely(!parent || !parent->bore))
++	if (unlikely(!parent))
++		return 0;
++	leader = parent->group_leader;
++	if (unlikely(!leader || !leader->bore))
 +		return 0;
 +
-+	bc = &parent->bore->subtree;
++	bc = &leader->bore->subtree;
 +
-+	if (burst_cache_expired(bc, now)) {
-+		struct task_struct *child;
-+		u32 count = 0, total = 0, scan_count = 0;
-+
-+		for_each_child_task(parent, child) {
-+			if (rcu_access_pointer(child->real_parent) != parent)
-+				break;
-+			if (count >= BURST_CACHE_SAMPLE_LIMIT)
-+				break;
-+			if (scan_count++ >= BURST_CACHE_SCAN_LIMIT)
-+				break;
-+
-+			if (!task_is_bore_eligible(child))
-+				continue;
-+			count++;
-+			total += child->bore->penalty;
-+		}
-+
-+		update_burst_cache(bc, parent, count, total, now);
-+	}
++	if (burst_cache_expired(bc, now))
++		update_subtree_cache(parent, false, now);
 +
 +	bc_val.value = READ_ONCE(bc->value);
 +	return (u32)bc_val.penalty;
@@ -673,54 +707,34 @@ index 000000000..f6f9b4dfa
 +				     u64 clone_flags, u64 now)
 +{
 +	struct bore_bc bc_val;
-+	struct task_struct *ancestor = parent, *next;
++	struct task_struct *ancestor = parent, *next, *leader;
 +	struct bore_bc *bc;
-+	u32 sole_child_count = 0;
++	u32 known_children = 0;
 +
 +	if (clone_flags & CLONE_PARENT) {
 +		ancestor = rcu_dereference(ancestor->real_parent);
-+		sole_child_count = 1;
++		known_children = 1;
 +	}
 +
 +	while (ancestor &&
 +	       (next = rcu_dereference(ancestor->real_parent)) != ancestor &&
-+	       count_children_upto2(ancestor) <= sole_child_count) {
++	       (leader = ancestor->group_leader) && leader->bore &&
++	       burst_cache_expired(&leader->bore->subtree, now) &&
++	       !has_more_children(ancestor, known_children)) {
 +		ancestor = next;
-+		sole_child_count = 1;
++		known_children = 1;
 +	}
 +
-+	if (unlikely(!ancestor || !ancestor->bore))
++	if (unlikely(!ancestor))
++		return 0;
++	leader = ancestor->group_leader;
++	if (unlikely(!leader || !leader->bore))
 +		return 0;
 +
-+	bc = &ancestor->bore->subtree;
++	bc = &leader->bore->subtree;
 +
-+	if (burst_cache_expired(bc, now)) {
-+		struct task_struct *direct_child;
-+		u32 count = 0, total = 0, scan_count = 0;
-+
-+		for_each_child_task(ancestor, direct_child) {
-+			struct task_struct *descendant = direct_child;
-+			struct task_struct *next_descendant;
-+
-+			if (rcu_access_pointer(direct_child->real_parent) != ancestor)
-+				break;
-+			if (count >= BURST_CACHE_SAMPLE_LIMIT)
-+				break;
-+			if (scan_count++ >= BURST_CACHE_SCAN_LIMIT)
-+				break;
-+
-+			while ((next_descendant = list_first_or_null_rcu(
-+					&descendant->children, struct task_struct, sibling)))
-+				descendant = next_descendant;
-+
-+			if (!task_is_bore_eligible(descendant))
-+				continue;
-+			count++;
-+			total += descendant->bore->penalty;
-+		}
-+
-+		update_burst_cache(bc, ancestor, count, total, now);
-+	}
++	if (burst_cache_expired(bc, now))
++		update_subtree_cache(ancestor, true, now);
 +
 +	bc_val.value = READ_ONCE(bc->value);
 +	return (u32)bc_val.penalty;
@@ -1155,7 +1169,7 @@ index 2c1248e33..6bb7efb3e 100644
  	P(se.avg.runnable_sum);
  	P(se.avg.util_sum);
 diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
-index 55df2a8f0..2d8732c47 100644
+index 55df2a8f0..45dedce84 100644
 --- a/kernel/sched/fair.c
 +++ b/kernel/sched/fair.c
 @@ -57,6 +57,10 @@
@@ -1315,7 +1329,7 @@ index 55df2a8f0..2d8732c47 100644
  	trace_android_rvh_place_entity(cfs_rq, se, flags, &vruntime);
  }
  
-@@ -6886,6 +6947,17 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
+@@ -6886,6 +6947,19 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
  
  	util_est_dequeue(&rq->cfs, p);
  
@@ -1326,14 +1340,16 @@ index 55df2a8f0..2d8732c47 100644
 +		if (cfs_rq->curr == se)
 +			update_curr(cfs_rq);
 +		bore_note_sleep(p, rq_clock(rq));
-+		restart_burst_bore(p);
++		if (p->in_iowait ||
++		    !(READ_ONCE(p->__state) & TASK_UNINTERRUPTIBLE))
++			restart_burst_bore(p);
 +	}
 +#endif /* CONFIG_SCHED_BORE */
 +
  	for_each_sched_entity(se) {
  		cfs_rq = cfs_rq_of(se);
  		dequeue_entity(cfs_rq, se, flags);
-@@ -8449,6 +8521,19 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
+@@ -8449,6 +8523,19 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
  	if (ignore)
  		return;
  
@@ -1353,7 +1369,7 @@ index 55df2a8f0..2d8732c47 100644
  	/*
  	 * XXX pick_eevdf(cfs_rq) != se ?
  	 */
-@@ -8679,16 +8764,25 @@ static void yield_task_fair(struct rq *rq)
+@@ -8679,16 +8766,25 @@ static void yield_task_fair(struct rq *rq)
  	/*
  	 * Are we the only task in the tree?
  	 */
@@ -1379,7 +1395,7 @@ index 55df2a8f0..2d8732c47 100644
  	/*
  	 * Tell update_rq_clock() that we've just updated,
  	 * so we don't do microscopic update in schedule()
-@@ -12994,6 +13088,10 @@ static void switched_from_fair(struct rq *rq, struct task_struct *p)
+@@ -12994,6 +13090,10 @@ static void switched_from_fair(struct rq *rq, struct task_struct *p)
  static void switched_to_fair(struct rq *rq, struct task_struct *p)
  {
  	attach_task_cfs_rq(p);

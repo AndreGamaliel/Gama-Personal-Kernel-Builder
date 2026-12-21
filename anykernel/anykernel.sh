@@ -62,7 +62,7 @@ if [ -d "/data/adb" ]; then
 #!/system/bin/sh
 # Installed by JustTheTip AnyKernel3 flasher.
 # 1. Boot tuning: ADIOS, UFS, BBRv3 TCP, VM, ZRAM (lz4hc/zstd).
-# 2. BORE v7.0.2 control + HyperOS WildBoost auto-trigger watcher.
+# 2. BORE v7.0.4 control + HyperOS WildBoost auto-trigger watcher.
 #
 # Shared mode file (single source of truth for watcher + Quick Settings tile):
 #   /data/adb/justthetip_bore.mode -> "auto" (default) | "on" | "off"
@@ -291,7 +291,7 @@ esac
         fi
     fi
 
-    # 5. BORE v7.0.2 + HyperOS WildBoost Auto-Trigger Watcher
+    # 5. BORE v7.0.4 + HyperOS WildBoost Auto-Trigger Watcher
     if [ -w "$BORE_NODE" ]; then
         [ -f "$BORE_MODE_FILE" ] || write_bore_mode "auto"
         apply_bore_now "$(read_bore_mode)"

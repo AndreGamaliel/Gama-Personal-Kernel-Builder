@@ -44,5 +44,5 @@
 99f-backport-mglru-try-to-inc-min-seq-fastpath.patch  -               -
 # 16) ZSTD: upgrade in-kernel lib/zstd v1.5.2 -> v1.5.7 (65d1f5507ed2, GKI KMI-safe)
 99g-backport-zstd-1.5.7.patch                         CONFIG_ZSTD_COMPRESS -
-# 17) BORE CPU Scheduler v7.0.2 (firelzrd/bore-scheduler, GKI KMI-safe, boots OFF via kernel.sched_bore=0)
-99h-backport-bore-7.0.2-gki.patch                     CONFIG_SCHED_BORE    sched_init_bore
+# 17) BORE CPU Scheduler v7.0.4 (firelzrd/bore-scheduler, GKI KMI-safe, boots OFF via kernel.sched_bore=0)
+99h-backport-bore-7.0.4-gki.patch                     CONFIG_SCHED_BORE    sched_init_bore
