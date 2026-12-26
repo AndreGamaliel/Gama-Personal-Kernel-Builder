@@ -3,10 +3,11 @@
 # Works strictly inside .build/clo-merge-work/ — NEVER modifies .build/kernel-source or main builder files.
 #
 # Usage:
-#   ./clo-merge/scripts/try_merge.sh --mode ack-3way          # Recommended: 3-way merge via CLO's ACK base (keeps 6.6.166!)
-#   ./clo-merge/scripts/try_merge.sh --mode full-merge        # Direct git merge of Paw-Kernel into JustTheTip-6.6
-#   ./clo-merge/scripts/try_merge.sh --check-builder-patches  # Sequentially test ../patches/series on current merged tree
-#   ./clo-merge/scripts/try_merge.sh --clean                  # Remove .build/clo-merge-work/
+#   ./clo-merge/scripts/try_merge.sh --mode ack-3way --resolve           # Merge + auto-resolve conflicts (CLO-priority) + test all 29 patches
+#   ./clo-merge/scripts/try_merge.sh --mode ack-3way --resolve --compile # Same + isolated gki_defconfig & targeted Clang compile check
+#   ./clo-merge/scripts/try_merge.sh --mode ack-3way                     # Raw merge report only (no auto-resolve)
+#   ./clo-merge/scripts/try_merge.sh --check-builder-patches             # Sequentially test all 29 patches on current merged tree
+#   ./clo-merge/scripts/try_merge.sh --clean                             # Remove .build/clo-merge-work/
 set -euo pipefail
 
 CM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,6 +23,8 @@ CONFLICTS_TXT="${WORK}/conflicts.txt"
 SUBSYS_TXT="${WORK}/conflicts-by-subsystem.txt"
 
 MODE="ack-3way"
+AUTO_RESOLVE=0
+DO_COMPILE=0
 CHECK_ONLY=0
 DO_CLEAN=0
 
@@ -35,6 +38,14 @@ while [[ $# -gt 0 ]]; do
       MODE="${1#*=}"
       shift
       ;;
+    --resolve)
+      AUTO_RESOLVE=1
+      shift
+      ;;
+    --compile|--compile-check)
+      DO_COMPILE=1
+      shift
+      ;;
     --check-builder-patches)
       CHECK_ONLY=1
       shift
@@ -44,7 +55,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h|--help)
-      sed -n '2,10p' "$0"
+      sed -n '2,11p' "$0"
       exit 0
       ;;
     *)
@@ -74,34 +85,107 @@ ensure_ref() {
   git -C "$MERGED" fetch --depth=1 "$remote" "$ref"
 }
 
+resolve_conflicts_clo_priority() {
+  log "Auto-resolving conflicts (prioritizing CLO/theirs + safe ACK core merges)..."
+  python3 - "$MERGED" "$CONFLICTS_TXT" << 'PYEOF'
+import subprocess, sys
+from pathlib import Path
+
+MERGED = Path(sys.argv[1])
+CONFLICTS = [l for l in Path(sys.argv[2]).read_text().splitlines() if l.strip()]
+
+def run(cmd, check=True):
+    return subprocess.run(cmd, cwd=MERGED, check=check, capture_output=True, text=True)
+
+st = run(["git", "status", "--porcelain", "-uno"]).stdout.splitlines()
+code_map = {l[3:]: l[:2] for l in st}
+
+c_theirs = c_ours = c_both = 0
+for rel in CONFLICTS:
+    code = code_map.get(rel, "UU")
+    p = MERGED / rel
+    if rel == "kernel/dma/swiotlb.c":
+        # ACK 6.6.166 already passes void *vaddr as parameter; CLO redeclares it
+        run(["git", "checkout", "--ours", "--", rel])
+        run(["git", "add", "--", rel])
+        c_ours += 1
+    elif rel == "drivers/virtio/virtio_mmio.c":
+        # Keep BOTH ACK wake_irq_enabled and CLO lock/virtqueues/mem_pool
+        lines = p.read_text().splitlines(keepends=True)
+        out = []
+        i = 0
+        while i < len(lines):
+            if lines[i].startswith("<<<<<<<"):
+                while i < len(lines) and not lines[i].startswith(">>>>>>>"):
+                    if not lines[i].startswith(("<<<<<<<", "=======")):
+                        out.append(lines[i])
+                    i += 1
+                i += 1
+            else:
+                out.append(lines[i])
+                i += 1
+        p.write_text("".join(out))
+        run(["git", "add", "--", rel])
+        c_both += 1
+    elif rel == "android/abi_gki_aarch64_qcom":
+        ours_l = run(["git", "show", f":2:{rel}"]).stdout.splitlines()
+        theirs_l = run(["git", "show", f":3:{rel}"]).stdout.splitlines()
+        syms = sorted({l for l in (ours_l + theirs_l) if l.startswith("  ")})
+        p.write_text("[abi_symbol_list]\n" + "\n".join(syms) + "\n")
+        run(["git", "add", "--", rel])
+        c_both += 1
+    elif rel.startswith("Documentation/devicetree/"):
+        if code == "UD":
+            run(["git", "rm", "-f", "--", rel])
+        else:
+            run(["git", "checkout", "--theirs", "--", rel], check=False)
+            run(["git", "add", "--", rel])
+        c_theirs += 1
+    else:
+        run(["git", "checkout", "--theirs", "--", rel])
+        run(["git", "add", "--", rel])
+        c_theirs += 1
+
+rem = run(["git", "diff", "--name-only", "--diff-filter=U"]).stdout.strip()
+assert not rem, f"Unresolved conflicts remain: {rem}"
+print(f"[+] Resolved {len(CONFLICTS)} conflicts cleanly ({c_theirs} CLO/theirs, {c_ours} ACK/ours, {c_both} combined)")
+PYEOF
+  # Commit the resolved merge inside the isolated merge-test branch so worktree is clean for patch checks
+  git -C "$MERGED" commit -q -m "Merged JustTheTip-6.6 (${JTT_SHA:0:12}) x Paw-Kernel r18-rel (${PAW_SHA:0:12}) [CLO-priority]"
+}
+
 check_builder_patches() {
   [[ -d "${MERGED}/.git" ]] || die "Merged tree not found at ${MERGED}; run a merge mode first."
-  log "Sequentially testing main builder patches (patches/series) against ${MERGED}..."
-  local pass=0 fail=0 line pname ppath
-  # Snapshot current index/worktree into a temp commit on detached HEAD so we can apply sequentially and restore
-  local orig_branch
-  orig_branch="$(git -C "$MERGED" symbolic-ref --short HEAD 2>/dev/null || true)"
-  local has_merge_head=0
-  [[ -f "${MERGED}/.git/MERGE_HEAD" ]] && has_merge_head=1
+  local keep_applied="${1:-0}"
+  log "Sequentially testing all builder patches (patches/series, with clo-merge/patches/*-clo.patch overrides)..."
+  local pass=0 fail=0 line pname stem override ppath label
 
   while IFS= read -r line; do
     line="${line%%#*}"
     line="$(echo "$line" | xargs)"
     [[ -z "$line" ]] && continue
     pname="${line%% *}"
-    ppath="${PROJ}/patches/${pname}"
+    stem="${pname%.patch}"
+    override="${CM_DIR}/patches/${stem}-clo.patch"
+    if [[ -f "$override" ]]; then
+      ppath="$override"
+      label="${pname} (via clo-merge/patches/${stem}-clo.patch)"
+    else
+      ppath="${PROJ}/patches/${pname}"
+      label="${pname}"
+    fi
     if git -C "$MERGED" apply --check "$ppath" 2>/dev/null; then
       git -C "$MERGED" apply "$ppath"
-      echo "  [OK]   ${pname}"
+      echo "  [OK]   ${label}"
       pass=$((pass + 1))
     else
-      echo "  [FAIL] ${pname}"
+      echo "  [FAIL] ${label}"
+      git -C "$MERGED" apply --check "$ppath" 2>&1 | sed 's/^/         /' | head -n 6
       fail=$((fail + 1))
     fi
   done < "${PROJ}/patches/series"
 
-  # Restore working tree cleanly to pre-check state (only if not mid-conflict)
-  if [[ "$has_merge_head" -eq 0 ]]; then
+  if [[ "$keep_applied" -eq 0 ]]; then
     git -C "$MERGED" checkout -q -- .
     git -C "$MERGED" clean -fd -q
   fi
@@ -110,8 +194,44 @@ check_builder_patches() {
   return "$fail"
 }
 
+run_targeted_compile() {
+  log "Running isolated GKI defconfig + targeted Clang compile check (swiotlb, ntsync, bore, core, fair)..."
+  local out_dir="${WORK}/out"
+  mkdir -p "$out_dir"
+  [[ -f "${PROJ}/.build/clang.env" ]] && source "${PROJ}/.build/clang.env"
+  local make_flags=(
+    -C "$MERGED"
+    "O=${out_dir}"
+    ARCH=arm64
+    LLVM=1
+    LLVM_IAS=1
+    "CC=${CC:-clang}"
+    LD=ld.lld
+    AR=llvm-ar
+    NM=llvm-nm
+    OBJCOPY=llvm-objcopy
+    OBJDUMP=llvm-objdump
+    STRIP=llvm-strip
+    -j"$(nproc)"
+  )
+  make "${make_flags[@]}" gki_defconfig >/dev/null
+  "${MERGED}/scripts/kconfig/merge_config.sh" -m -O "$out_dir" \
+    "${out_dir}/.config" \
+    "${PROJ}/configs/base.fragment" \
+    "${PROJ}/configs/droidspaces.fragment" >/dev/null
+  make "${make_flags[@]}" olddefconfig >/dev/null
+  make "${make_flags[@]}" prepare >/dev/null
+  make "${make_flags[@]}" \
+    kernel/dma/swiotlb.o \
+    drivers/misc/ntsync.o \
+    kernel/sched/bore.o \
+    kernel/sched/core.o \
+    kernel/sched/fair.o
+  log "Targeted Clang compile check PASSED (swiotlb.o, ntsync.o, bore.o, core.o, fair.o)!"
+}
+
 if [[ "$CHECK_ONLY" -eq 1 ]]; then
-  check_builder_patches
+  check_builder_patches 0
   exit $?
 fi
 
@@ -133,11 +253,9 @@ else
   git -C "$MERGED" remote set-url paw "$PAW_KERNEL_URL"
 fi
 
-# Local repo identity so commit-tree and merge never fail on systems without global git user.name/email
 git -C "$MERGED" config user.name "clo-merge"
 git -C "$MERGED" config user.email "clo-merge@local"
 
-# Ensure all needed commits are cached locally
 ensure_ref justthetip "$KERNEL_COMMON_REF" "JustTheTip-6.6"
 JTT_SHA="$KERNEL_COMMON_REF"
 
@@ -150,7 +268,6 @@ else
   PAW_SHA="$(git -C "$MERGED" rev-parse FETCH_HEAD)"
 fi
 
-# Pin refs so git gc never prunes our cached objects
 git -C "$MERGED" update-ref refs/clo-cache/justthetip "$JTT_SHA"
 git -C "$MERGED" update-ref refs/clo-cache/paw "$PAW_SHA"
 
@@ -193,7 +310,7 @@ if [[ "$MERGE_RC" -gt 1 ]]; then
   die "git merge failed fatally (exit ${MERGE_RC})"
 fi
 
-# 3. Summarize results & conflicts
+# 3. Summarize conflicts
 MERGED_VER="$(awk -F' = ' '/^VERSION/{v=$2} /^PATCHLEVEL/{p=$2} /^SUBLEVEL/{s=$2} END{print v"."p"."s}' "${MERGED}/Makefile" 2>/dev/null || echo unknown)"
 git -C "$MERGED" diff --name-only --diff-filter=U | sort > "$CONFLICTS_TXT"
 CONFLICT_COUNT="$(wc -l < "$CONFLICTS_TXT")"
@@ -209,27 +326,25 @@ echo "============================================================"
 echo " Base (ours)   : JustTheTip-6.6 @ ${JTT_SHA:0:12}"
 echo " CLO (theirs)  : Paw-Kernel r18-rel @ ${PAW_SHA:0:12}"
 echo " Result version: ${MERGED_VER}"
-echo " Merge exit    : ${MERGE_RC}"
 echo " Cleanly merged: ${CHANGED_COUNT} files"
 echo " Conflicts     : ${CONFLICT_COUNT} files"
 echo " Workspace     : ${MERGED}"
-echo " Conflict list : ${CONFLICTS_TXT}"
 echo "============================================================"
 
 if [[ "$CONFLICT_COUNT" -gt 0 ]]; then
-  echo ""
-  echo "Conflicting subsystems:"
-  head -n 30 "$SUBSYS_TXT"
-  echo ""
-  echo "First 30 conflicting files:"
-  head -n 30 "$CONFLICTS_TXT"
-  echo ""
-  warn "Merge has ${CONFLICT_COUNT} conflicting file(s). Main builder (.build/kernel-source) is untouched."
-  warn "Inspect ${CONFLICTS_TXT}, resolve in ${MERGED}, or save fixups under clo-merge/patches/."
-  exit 0
+  if [[ "$AUTO_RESOLVE" -eq 1 ]]; then
+    resolve_conflicts_clo_priority
+  else
+    echo ""
+    echo "Conflicting subsystems:"
+    head -n 30 "$SUBSYS_TXT"
+    echo ""
+    warn "Merge has ${CONFLICT_COUNT} conflicting file(s). Re-run with --resolve to apply CLO-priority auto-resolution."
+    exit 0
+  fi
 fi
 
-# 4. If clean, apply any clo-merge/patches/series fixups
+# 4. Apply any extra clo-merge/patches/series fixups
 while IFS= read -r line; do
   line="${line%%#*}"
   line="$(echo "$line" | xargs)"
@@ -241,5 +356,9 @@ while IFS= read -r line; do
   git -C "$MERGED" apply "$ppath"
 done < "${CM_DIR}/patches/series"
 
-log "Merge succeeded with 0 conflicts! Running builder patch check..."
-check_builder_patches || true
+# 5. Test all 29 builder patches sequentially (keep applied if --compile was requested)
+check_builder_patches "$DO_COMPILE"
+
+if [[ "$DO_COMPILE" -eq 1 ]]; then
+  run_targeted_compile
+fi
