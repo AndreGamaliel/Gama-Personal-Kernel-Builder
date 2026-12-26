@@ -121,14 +121,19 @@ fetch_bbg() {
 fetch_nomount() {
   local dir="${BUILD_ROOT}/nomount"
   if [[ ! -d "${dir}/.git" ]]; then
-    log "Cloning NoMount (${NOMOUNT_REPO} @ ${NOMOUNT_REF}, --depth=1)..."
-    git clone --depth=1 -b "$NOMOUNT_REF" "$NOMOUNT_REPO" "$dir"
+    log "Fetching NoMount (${NOMOUNT_REPO} @ ${NOMOUNT_REF:0:12}, --depth=1)..."
+    mkdir -p "$dir"
+    git -C "$dir" init -q
+    git -C "$dir" remote add origin "$NOMOUNT_REPO"
+    git -C "$dir" fetch --depth=1 origin "$NOMOUNT_REF" --tags
+    git -C "$dir" checkout -q FETCH_HEAD
   else
-    log "Fetching NoMount (${NOMOUNT_REF})..."
+    log "Fetching NoMount (${NOMOUNT_REF:0:12})..."
+    git -C "$dir" remote set-url origin "$NOMOUNT_REPO"
     git -C "$dir" fetch --depth=1 origin "$NOMOUNT_REF" --tags
     git -C "$dir" checkout -q FETCH_HEAD
   fi
-  log "NoMount pinned at ${NOMOUNT_REF} ($(git -C "$dir" rev-parse --short HEAD))"
+  log "NoMount pinned at ${NOMOUNT_REF:0:12} ($(git -C "$dir" rev-parse --short HEAD))"
 }
 
 fetch_anykernel() {

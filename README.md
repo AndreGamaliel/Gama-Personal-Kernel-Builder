@@ -9,27 +9,23 @@ Every build is automatically verified against the official ACK `android/abi_gki_
 ## Kernel Features (`6.6.166-JustTheTip`)
 
 ### Core, Compiler & KMI Compatibility
-- **Base:** ACK `android15-6.6-lts` merged with upstream **Linux `6.6.166`** (GKI KMI-safe) via [`AndreGamaliel/JustTheTip-6.6`](https://github.com/AndreGamaliel/JustTheTip-6.6)
+- **Base:** Official Google ACK `android15-6.6-lts` (**Linux `6.6.166`**, `560b5a4e0cc5`) via [`AndreGamaliel/JustTheTip-6.6`](https://github.com/AndreGamaliel/JustTheTip-6.6)
 - **KMI Safety:** Preserves `module_layout = 0x4e276f37`, stock kCFI/hardening, and all GKI `vmlinux` exports (`patches/05-gki-protect-no-module-exports.patch`)
 - **Compiler & Microarchitecture Tuning:** Clang **Full LTO** (default in GitHub Actions CI; `--lto thin` default locally for 8 GB hosts) + `-mtune=cortex-a720` (tuned for SM8735's Cortex-X4 + 7× Cortex-A720)
 - **Timer & Crypto:** `300Hz` (`CONFIG_HZ=300`, clean 60/90/120 Hz frame alignment), `CONFIG_CRYPTO_LZ4HC=y`, `CONFIG_CRYPTO_ZSTD=y`, `CONFIG_CRYPTO_AES_ARM64_CE_CCM=y`
 
-### CPU Scheduler: BORE `v7.0.4` + HyperOS WildBoost Auto-Trigger + QS Tile
-- **BORE CPU Scheduler `v7.0.4` (GKI KMI-Safe):** Backported from `firelzrd/bore-scheduler` using `ANDROID_KABI_USE(3, struct bore_ctx *bore)` + dedicated `kmem_cache` (`bore_ctx_cachep`), including Linux 6.6 `RUN_TO_PARITY` slice-cancellation fix (`patches/99h-backport-bore-7.0.4-gki.patch`).
-  - **Boots OFF (`kernel.sched_bore=0`)** by default with `static_branch_unlikely` hardware-NOP fast paths (zero overhead when idle, staying on stock EEVDF + native Qualcomm WALT).
-- **Auto-Installed Boot Tuning & WildBoost Watcher (`/data/adb/service.d/99-justthetip-tuning.sh`):**
+### CPU Scheduler: BORE `v7.0.6` (Always-On Default)
+- **BORE CPU Scheduler `v7.0.6` (GKI KMI-Safe, Stable):** Backported from `firelzrd/bore-scheduler` using `ANDROID_KABI_USE(3, struct bore_ctx *bore)` + dedicated `kmem_cache` (`bore_ctx_cachep`), including Linux 6.6 `RUN_TO_PARITY` slice-cancellation fix, 64-bit extended priority weights (`BORE_PRIO_EXT=7`), and `TASK_RTLOCK_WAIT` burst preservation (`patches/99h-backport-bore-7.0.6-gki.patch`).
+  - **Boots ON (`kernel.sched_bore=1`)** natively by default with `static_branch_likely` fast paths — no background watcher script or Quick Settings tile required (still live-toggleable via `/proc/sys/kernel/sched_bore`).
+- **Auto-Installed Boot Tuning & Network Watcher (`/data/adb/service.d/99-justthetip-tuning.sh`):**
   - Automatically installed by the AnyKernel3 flasher (with ARM64 busybox tools for OrangeFox recovery compatibility).
-  - Applies **ADIOS**, UFS tuning (`128 KB` RA, `iostats=0`), **BBRv3 + `fq`**, TFO/ECN, `le9uo`, and upgrades `zram0` to `lz4hc`/`zstd` while preserving HyperOS's 12 GB disksize.
-  - Runs a single-instance, zero-wakelock **HyperOS WildBoost / Game Turbo watcher** reading `/data/adb/justthetip_bore.mode` (`auto` | `on` | `off`):
-    - **`auto`:** Automatically enables `sched_bore=1` when HyperOS WildBoost activates (`gb_boosting=1`), and returns to `0` when you exit the game or turn the screen off (pure backlight sysfs check, zero binder IPC while screen is off).
-    - **`on` / `off`:** Forces BORE on or off without clashing with the watcher.
-- **Optional Headless Quick Settings Tile APK (`bore-tile/`, `v1.1.0`, ~17 KB, Root):**
-  - No GUI and hidden from the app drawer (visible in Settings → Apps & KernelSU-Next Manager).
-  - 3-state Control Center tile cycling **`Auto`** (`bolt + A`) → **`Enable`** (solid `bolt`, active) → **`Disable`** (slashed `bolt`, inactive) with dynamic labels and tap Toast feedback.
+  - Applies **ADIOS**, UFS tuning (`128 KB` RA, `iostats=0`), **BBRv3 + `fq` / CAKE** mobile data & USB/Wi-Fi tethering tuning, `le9uo`, and upgrades `zram0` to `lz4hc`/`zstd` while preserving HyperOS's 12 GB disksize.
+  - Runs a lightweight mobile-data & tethering qdisc watcher (keeps `fq` on `rmnet_data*` and `cake` on active `ncm*`/`rndis*`/`ap*`/`swlan*`/`wlan1` interfaces).
+- *(Note: `bore-tile/` and `.github/workflows/build-bore-tile.yml` remain kept in the repo for potential future use, but are not used or required now that BORE boots ON by default.)*
 
 ### Root, Stealth & Containers
 - **KernelSU-Next (`ksunext` variant):** Built-in `pershoot/KernelSU-Next` (`dev-susfs`, UAPI v6) + **SuSFS `v2.4.0`** (`simonpunk/susfs4ksu`, includes 6.6 `seccomp_filter_release` fix) — *or build `vanilla` for no root*
-- **NoMount `v2.4.0` (Built-in):** `CONFIG_NOMOUNT=y` (`maxsteeel/nomount`, staged in `fs/nomount/`) — pair with the matching NoMount `v2.4.0` metamodule in KernelSU-Next
+- **NoMount `v2.4.0+` (`cd1cc93`, Built-in):** `CONFIG_NOMOUNT=y` (`maxsteeel/nomount` with `#146` overlay proxied backing & `#148` tmpfs direct-path fixes, staged in `fs/nomount/`) — pair with the NoMount `v2.4.0` metamodule in KernelSU-Next
 - **Droidspaces Built-in (GKI KMI-Safe):** Full container namespaces & IPC (`SYSVIPC` via `ANDROID_KABI_RESERVE(6..8)` padding in `patches/07-droidspaces-sysvipc-kabi.patch`, `POSIX_MQUEUE`, `IPC/PID/UTS/NET/USER_NS`, `DEVTMPFS`, `OVERLAY_FS`, `TMPFS_POSIX_ACL/XATTR`, `MACVLAN`, `IP6_NF_NAT`, `IP_SET`, `NETFILTER_XT_*`)
 
 ### Gaming, Memory, I/O, Networking & Power
@@ -59,7 +55,7 @@ Every build is automatically verified against the official ACK `android/abi_gki_
 10. **EEVDF backports:** `PLACE_LAG` zero-vlag fastpath (`4423af84b297`) + prioritize eligible task migration (`873199d27bb2`)
 11. **MGLRU backports:** Reset LRU tier bits on activate (`f1001f3d3b68`) + `try_to_inc_min_seq()` early return (`526660b950a4`)
 12. **`lib/zstd` `v1.5.7` upgrade** (`65d1f5507ed2`, GKI KMI-safe)
-13. **BORE CPU Scheduler `v7.0.4`** (GKI KMI-safe, boots OFF)
+13. **BORE CPU Scheduler `v7.0.6`** (GKI KMI-safe, boots ON by default)
 
 ---
 
@@ -139,7 +135,6 @@ Feature toggles: `--no-droidspaces`, `--no-nomount`, `--no-rekernel`, `--no-bbg`
 1. **Back up stock `boot.img`** (and `init_boot.img` if switching from LKM root).
 2. Flash the zip in **OrangeFox recovery** or a kernel flasher (flashes `boot` only; automatically installs `/data/adb/service.d/99-justthetip-tuning.sh` when `/data/adb` is accessible).
 3. For the `ksunext` variant, install a matching **KernelSU-Next Manager APK** (`dev-susfs`, UAPI v6) and the **NoMount `v2.4.0`** metamodule zip.
-4. *(Optional — BORE Quick Settings Tile)*: Install `JustTheTip-BORE-Tile-v1.1.0.apk`, grant root to **JustTheTip BORE** in KernelSU-Next Manager → Superuser, then add the **BORE** tile from **Control Center → Edit**.
 
 ---
 
@@ -149,8 +144,8 @@ Feature toggles: `--no-droidspaces`, `--no-nomount`, `--no-rekernel`, `--no-bbg`
 - `addons/` — Self-contained kernel addons (`tcp_brutal`, `boeffla_wl_blocker`)
 - `configs/` — Modular GKI KMI-safe Kconfig fragments (`base`, `droidspaces`, `nomount`, `ksunext_susfs`)
 - `scripts/` — `check_env.sh`, `fetch_sources.sh`, `setup_clang.sh`, `local_build.sh`, `lib/rekernel.sh`
-- `anykernel/` — POCO F7 (`onyx`) AnyKernel3 installer + embedded `99-justthetip-tuning.sh` (boot tuning + WildBoost watcher)
-- `bore-tile/` — Zero-Gradle headless 3-state Android Quick Settings Tile APK source
+- `anykernel/` — POCO F7 (`onyx`) AnyKernel3 installer + embedded `99-justthetip-tuning.sh` (boot tuning + mobile/tethering qdisc watcher)
+- `bore-tile/` — Archived/optional headless 3-state Android Quick Settings Tile APK source (not used while BORE boots ON by default)
 - `.github/workflows/` — GitHub Actions CI workflows (`build.yml`, `build-bore-tile.yml`)
 
 ---

@@ -1,24 +1,26 @@
 From: Masahito Suzuki <firelzrd@gmail.com>
-Subject: [PATCH] sched/bore: Backport BORE CPU Scheduler v7.0.4 (GKI 6.6 KMI-safe)
+Subject: [PATCH] sched/bore: Backport BORE CPU Scheduler v7.0.6 (GKI 6.6 KMI-safe, ON by default)
 
-Backport BORE (Burst-Oriented Response Enhancer) v7.0.4 from
+Backport BORE (Burst-Oriented Response Enhancer) v7.0.6 (stable) from
 firelzrd/bore-scheduler onto Android15 GKI 6.6.166 with full KMI safety:
 - Stores struct bore_ctx * in task_struct ANDROID_KABI_RESERVE(3) via
   ANDROID_KABI_USE(3, ...) backed by a dedicated kmem_cache (bore_ctx_cachep),
-  guarded from genksyms so all 9,370 GKI KMI CRCs remain unchanged.
-- Preserves EXPORT_SYMBOL_GPL(sysctl_sched_base_slice) and stock EEVDF
-  scaling when disabled.
+  guarded from genksyms so all GKI KMI CRCs remain unchanged.
+- Preserves EXPORT_SYMBOL_GPL(sysctl_sched_base_slice) and
+  EXPORT_SYMBOL_GPL(reweight_task) signatures (handling BORE 7.0.6's 64-bit
+  extended nice weight table BORE_PRIO_EXT=7 safely inside reweight_task()
+  and set_load_weight()).
 - Fixes Linux 6.6 RUN_TO_PARITY slice cancellation in check_preempt_wakeup()
   (se->vlag == se->deadline guard + se->vlag = 0).
-- Includes BORE 7.0.4 thread-group subtree cache (has_more_children /
-  update_subtree_cache) and uninterruptible sleep burst preservation in
-  dequeue_task_fair().
-- Boots OFF by default (kernel.sched_bore=0) with static_branch_unlikely
-  fast-path NOPs; toggled live via /proc/sys/kernel/sched_bore.
+- Includes BORE 7.0.6 improvements: 64-bit extended priority weights
+  (BORE_MAX_PRIO = 46), TASK_RTLOCK_WAIT burst preservation in
+  dequeue_task_fair(), and switched_to_fair() cleanup.
+- Boots ON by default (kernel.sched_bore=1) with static_branch_likely fast
+  paths; still live-toggleable via /proc/sys/kernel/sched_bore.
 
 ---
 diff --git a/include/linux/sched.h b/include/linux/sched.h
-index 67f80ac2f..d340f245a 100644
+index 67f80ac2f2..d340f245a2 100644
 --- a/include/linux/sched.h
 +++ b/include/linux/sched.h
 @@ -731,6 +731,32 @@ struct kmap_ctrl {
@@ -68,10 +70,10 @@ index 67f80ac2f..d340f245a 100644
  
 diff --git a/include/linux/sched/bore.h b/include/linux/sched/bore.h
 new file mode 100644
-index 000000000..f445d407c
+index 0000000000..5534e2bc0d
 --- /dev/null
 +++ b/include/linux/sched/bore.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,66 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +#ifndef _KERNEL_SCHED_BORE_H
 +#define _KERNEL_SCHED_BORE_H
@@ -85,10 +87,10 @@ index 000000000..f445d407c
 +
 +#define SCHED_BORE_AUTHOR   "Masahito Suzuki"
 +#define SCHED_BORE_PROGNAME "BORE CPU Scheduler modification (GKI KMI-safe)"
-+#define SCHED_BORE_VERSION  "7.0.4"
++#define SCHED_BORE_VERSION  "7.0.6"
 +
 +extern u8   __read_mostly sched_bore;
-+DECLARE_STATIC_KEY_FALSE(sched_bore_key);
++DECLARE_STATIC_KEY_TRUE(sched_bore_key);
 +extern u8   __read_mostly sched_burst_inherit_type;
 +extern u8   __read_mostly sched_burst_smoothness;
 +extern u8   __read_mostly sched_burst_penalty_offset;
@@ -119,6 +121,7 @@ index 000000000..f445d407c
 +}
 +
 +extern u8   effective_prio_bore(struct task_struct *p);
++extern void load_weight_of_prio_bore(int prio, struct load_weight *lw);
 +extern void update_curr_bore(struct task_struct *p, u64 delta_exec);
 +extern void restart_burst_bore(struct task_struct *p);
 +extern void restart_burst_rescale_deadline_bore(struct task_struct *p);
@@ -138,7 +141,7 @@ index 000000000..f445d407c
 +
 +#endif /* _KERNEL_SCHED_BORE_H */
 diff --git a/init/Kconfig b/init/Kconfig
-index aced6f418..907324bf4 100644
+index aced6f4185..6ee2329785 100644
 --- a/init/Kconfig
 +++ b/init/Kconfig
 @@ -1276,6 +1276,26 @@ config CHECKPOINT_RESTORE
@@ -160,8 +163,8 @@ index aced6f418..907324bf4 100644
 +	  With a little impact to scheduling fairness, it may improve
 +	  responsiveness especially under heavy background workload.
 +
-+	  GKI adaptation boots disabled (kernel.sched_bore=0) and can be
-+	  toggled live via sysctl with zero overhead when disabled.
++	  GKI adaptation boots enabled (kernel.sched_bore=1) and can be
++	  toggled live via sysctl (/proc/sys/kernel/sched_bore).
 +
 +	  If unsure, say N here.
 +
@@ -169,7 +172,7 @@ index aced6f418..907324bf4 100644
  	bool "Automatic process group scheduling"
  	select CGROUPS
 diff --git a/kernel/Kconfig.hz b/kernel/Kconfig.hz
-index 38ef6d068..b6f30c51a 100644
+index 38ef6d0688..b6f30c51a0 100644
 --- a/kernel/Kconfig.hz
 +++ b/kernel/Kconfig.hz
 @@ -57,3 +57,16 @@ config HZ
@@ -190,7 +193,7 @@ index 38ef6d068..b6f30c51a 100644
 +	 This option sets the default lower bound limit of the base slice
 +	 to prevent the loss of task throughput due to overscheduling.
 diff --git a/kernel/exit.c b/kernel/exit.c
-index 1436f4e6a..9d9922a23 100644
+index 1436f4e6ab..9d9922a234 100644
 --- a/kernel/exit.c
 +++ b/kernel/exit.c
 @@ -132,7 +132,11 @@ static void __unhash_process(struct task_struct *p, bool group_dead)
@@ -206,7 +209,7 @@ index 1436f4e6a..9d9922a23 100644
  	}
  	list_del_rcu(&p->thread_group);
 diff --git a/kernel/fork.c b/kernel/fork.c
-index 336791e13..f4919c4b0 100644
+index 336791e137..f4919c4b07 100644
 --- a/kernel/fork.c
 +++ b/kernel/fork.c
 @@ -109,6 +109,10 @@
@@ -278,7 +281,7 @@ index 336791e13..f4919c4b0 100644
  			attach_pid(p, PIDTYPE_TGID);
  			attach_pid(p, PIDTYPE_PGID);
 diff --git a/kernel/futex/waitwake.c b/kernel/futex/waitwake.c
-index 0d02bbcaa..ac794a919 100644
+index 0d02bbcaae..ac794a919e 100644
 --- a/kernel/futex/waitwake.c
 +++ b/kernel/futex/waitwake.c
 @@ -3,6 +3,9 @@
@@ -308,7 +311,7 @@ index 0d02bbcaa..ac794a919 100644
  	}
  	__set_current_state(TASK_RUNNING);
 diff --git a/kernel/sched/Makefile b/kernel/sched/Makefile
-index ff1738cec..e62928037 100644
+index ff1738cecd..e62928037b 100644
 --- a/kernel/sched/Makefile
 +++ b/kernel/sched/Makefile
 @@ -32,4 +32,5 @@ obj-y += core.o
@@ -319,13 +322,13 @@ index ff1738cec..e62928037 100644
  obj-$(CONFIG_ANDROID_VENDOR_HOOKS) += vendor_hooks.o
 diff --git a/kernel/sched/bore.c b/kernel/sched/bore.c
 new file mode 100644
-index 000000000..1a17a876d
+index 0000000000..beac586767
 --- /dev/null
 +++ b/kernel/sched/bore.c
-@@ -0,0 +1,703 @@
+@@ -0,0 +1,738 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
-+ *  Burst-Oriented Response Enhancer (BORE) CPU Scheduler v7.0.4
++ *  Burst-Oriented Response Enhancer (BORE) CPU Scheduler v7.0.6
 + *  Copyright (C) 2021-2025 Masahito Suzuki <firelzrd@gmail.com>
 + *  GKI 6.6 KMI-safe adaptation (kmem_cache + ANDROID_KABI_USE(3))
 + */
@@ -339,9 +342,9 @@ index 000000000..1a17a876d
 +#include "sched.h"
 +
 +#ifdef CONFIG_SCHED_BORE
-+/* Boot OFF by default (stock EEVDF); toggled live via sysctl kernel.sched_bore */
-+DEFINE_STATIC_KEY_FALSE(sched_bore_key);
-+u8   __read_mostly sched_bore                   = 0;
++/* Boot ON by default; toggled live via sysctl kernel.sched_bore */
++DEFINE_STATIC_KEY_TRUE(sched_bore_key);
++u8   __read_mostly sched_bore                   = 1;
 +u8   __read_mostly sched_burst_inherit_type     = 2;
 +u8   __read_mostly sched_burst_protect_slice_lv = 1;
 +u8   __read_mostly sched_burst_smoothness       = 1;
@@ -351,7 +354,6 @@ index 000000000..1a17a876d
 +
 +uint __read_mostly sched_credit_cap_us          = 16000;
 +
-+static int __maybe_unused maxval_prio      = 39;
 +static int __maybe_unused maxval_6_bits    = 63;
 +static int __maybe_unused maxval_8_bits    = 255;
 +static int __maybe_unused maxval_12_bits   = 4095;
@@ -366,6 +368,42 @@ index 000000000..1a17a876d
 +static u32 bore_reciprocal_lut[BURST_CACHE_SAMPLE_LIMIT + 1];
 +static struct kmem_cache *bore_ctx_cachep __ro_after_init;
 +static struct bore_ctx init_bore_ctx;
++
++#ifdef CONFIG_64BIT
++#define BORE_PRIO_EXT 7
++#else
++#define BORE_PRIO_EXT 0
++#endif
++#define BORE_MAX_PRIO (NICE_WIDTH - 1 + BORE_PRIO_EXT)
++
++static const u32 bore_ext_weight_fp[] = {
++	12288, 9830, 7864, 6291, 5033, 4027, 3221,
++};
++
++static const u32 bore_ext_wmult[] = {
++	357913941, 447410632, 559263290, 699101337,
++	873841945, 1092139685, 1365428908,
++};
++
++static inline u32 prio_weight_fp(int prio)
++{
++	if (prio < NICE_WIDTH)
++		return (u32)sched_prio_to_weight[prio] << 10;
++	return bore_ext_weight_fp[prio - NICE_WIDTH];
++}
++
++static inline u32 prio_wmult(int prio)
++{
++	if (prio < NICE_WIDTH)
++		return sched_prio_to_wmult[prio];
++	return bore_ext_wmult[prio - NICE_WIDTH];
++}
++
++void load_weight_of_prio_bore(int prio, struct load_weight *lw)
++{
++	lw->weight     = prio_weight_fp(prio) >> (20 - NICE_0_LOAD_SHIFT);
++	lw->inv_weight = prio_wmult(prio);
++}
 +
 +DEFINE_STATIC_KEY_TRUE(sched_burst_inherit_key);
 +DEFINE_STATIC_KEY_TRUE(sched_burst_ancestor_key);
@@ -412,7 +450,7 @@ index 000000000..1a17a876d
 +
 +void bore_note_sleep(struct task_struct *p, u64 now)
 +{
-+	if (!static_branch_unlikely(&sched_bore_key))
++	if (!static_branch_likely(&sched_bore_key))
 +		return;
 +	if (unlikely(!p || !p->bore))
 +		return;
@@ -456,8 +494,8 @@ index 000000000..1a17a876d
 +{
 +	u64 unscaled, rescaled;
 +
-+	unscaled = mul_u64_u32_shr(delta, sched_prio_to_weight[old_prio], 10);
-+	rescaled = mul_u64_u32_shr(unscaled, sched_prio_to_wmult[new_prio], 22);
++	unscaled = mul_u64_u32_shr(delta, prio_weight_fp(old_prio), 20);
++	rescaled = mul_u64_u32_shr(unscaled, prio_wmult(new_prio), 22);
 +	return rescaled;
 +}
 +
@@ -474,23 +512,23 @@ index 000000000..1a17a876d
 +static void reweight_task_by_prio(struct task_struct *p, int prio)
 +{
 +	struct sched_entity *se = &p->se;
-+	unsigned long weight;
++	struct load_weight lw;
 +
 +	if (task_has_idle_policy(p))
 +		return;
 +
-+	weight = scale_load(sched_prio_to_weight[prio]);
++	load_weight_of_prio_bore(prio, &lw);
 +
 +	if (se->on_rq) {
 +		if (likely(p->bore))
 +			p->bore->stop_update = true;
-+		reweight_entity(cfs_rq_of(se), se, weight);
++		reweight_entity(cfs_rq_of(se), se, lw.weight);
 +		if (likely(p->bore))
 +			p->bore->stop_update = false;
 +	} else {
-+		se->load.weight = weight;
++		se->load.weight = lw.weight;
 +	}
-+	se->load.inv_weight = sched_prio_to_wmult[prio];
++	se->load.inv_weight = lw.inv_weight;
 +}
 +
 +u8 effective_prio_bore(struct task_struct *p)
@@ -498,10 +536,10 @@ index 000000000..1a17a876d
 +	int prio = p->static_prio - MAX_RT_PRIO;
 +	s32 diff;
 +
-+	if (static_branch_unlikely(&sched_bore_key))
++	if (static_branch_likely(&sched_bore_key))
 +		prio += bore_score(p);
 +	prio &= ~(prio >> 31);
-+	diff = prio - maxval_prio;
++	diff = prio - BORE_MAX_PRIO;
 +	prio -= (diff & ~(diff >> 31));
 +	return (u8)prio;
 +}
@@ -534,7 +572,7 @@ index 000000000..1a17a876d
 +	struct bore_ctx *ctx;
 +	u32 curr_penalty;
 +
-+	if (!static_branch_unlikely(&sched_bore_key))
++	if (!static_branch_likely(&sched_bore_key))
 +		return;
 +
 +	ctx = p->bore;
@@ -554,7 +592,7 @@ index 000000000..1a17a876d
 +	struct bore_ctx *ctx;
 +	u32 new_penalty;
 +
-+	if (!static_branch_unlikely(&sched_bore_key))
++	if (!static_branch_likely(&sched_bore_key))
 +		return;
 +
 +	ctx = p->bore;
@@ -574,7 +612,7 @@ index 000000000..1a17a876d
 +	s64 vscaled, vremain;
 +	u8 old_prio, new_prio;
 +
-+	if (!static_branch_unlikely(&sched_bore_key))
++	if (!static_branch_likely(&sched_bore_key))
 +		return;
 +	if (unlikely(!p->bore))
 +		return;
@@ -780,7 +818,7 @@ index 000000000..1a17a876d
 +	struct bore_ctx *ctx;
 +	u32 inherited_penalty;
 +
-+	if (!static_branch_unlikely(&sched_bore_key) || !task_is_bore_eligible(p))
++	if (!static_branch_likely(&sched_bore_key) || !task_is_bore_eligible(p))
 +		return;
 +
 +	rcu_read_lock();
@@ -1027,7 +1065,7 @@ index 000000000..1a17a876d
 +#endif /* CONFIG_SYSCTL */
 +#endif /* CONFIG_SCHED_BORE */
 diff --git a/kernel/sched/build_utility.c b/kernel/sched/build_utility.c
-index 99bdd96f4..d6679d735 100644
+index 99bdd96f45..d6679d7352 100644
 --- a/kernel/sched/build_utility.c
 +++ b/kernel/sched/build_utility.c
 @@ -55,6 +55,10 @@
@@ -1042,7 +1080,7 @@ index 99bdd96f4..d6679d735 100644
  
  #ifdef CONFIG_CGROUP_CPUACCT
 diff --git a/kernel/sched/core.c b/kernel/sched/core.c
-index 6128f3057..0277506b7 100644
+index 6128f3057e..c39b06aa7d 100644
 --- a/kernel/sched/core.c
 +++ b/kernel/sched/core.c
 @@ -96,6 +96,10 @@
@@ -1071,7 +1109,20 @@ index 6128f3057..0277506b7 100644
  	struct load_weight *load = &p->se.load;
  
  	/*
-@@ -10240,6 +10248,10 @@ void __init sched_init(void)
+@@ -1370,8 +1378,12 @@ static void set_load_weight(struct task_struct *p, bool update_load)
+ 	if (update_load && p->sched_class == &fair_sched_class) {
+ 		reweight_task(p, prio);
+ 	} else {
++#ifdef CONFIG_SCHED_BORE
++		load_weight_of_prio_bore(prio, load);
++#else /* !CONFIG_SCHED_BORE */
+ 		load->weight = scale_load(sched_prio_to_weight[prio]);
+ 		load->inv_weight = sched_prio_to_wmult[prio];
++#endif /* CONFIG_SCHED_BORE */
+ 	}
+ }
+ 
+@@ -10240,6 +10252,10 @@ void __init sched_init(void)
  	BUG_ON(&dl_sched_class != &stop_sched_class + 1);
  #endif
  
@@ -1083,7 +1134,7 @@ index 6128f3057..0277506b7 100644
  
  #ifdef CONFIG_FAIR_GROUP_SCHED
 diff --git a/kernel/sched/debug.c b/kernel/sched/debug.c
-index 2c1248e33..6bb7efb3e 100644
+index 2c1248e335..6bb7efb3e4 100644
 --- a/kernel/sched/debug.c
 +++ b/kernel/sched/debug.c
 @@ -216,6 +216,51 @@ static const struct file_operations sched_scaling_fops = {
@@ -1169,7 +1220,7 @@ index 2c1248e33..6bb7efb3e 100644
  	P(se.avg.runnable_sum);
  	P(se.avg.util_sum);
 diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
-index 55df2a8f0..45dedce84 100644
+index 55df2a8f09..0c0f8190b3 100644
 --- a/kernel/sched/fair.c
 +++ b/kernel/sched/fair.c
 @@ -57,6 +57,10 @@
@@ -1202,7 +1253,7 @@ index 55df2a8f0..45dedce84 100644
 +	unsigned int factor;
 +
 +#ifdef CONFIG_SCHED_BORE
-+	if (static_branch_unlikely(&sched_bore_key)) {
++	if (static_branch_likely(&sched_bore_key)) {
 +		sysctl_sched_base_slice = nsecs_per_tick *
 +			max(1UL, DIV_ROUND_UP(sysctl_sched_min_base_slice, nsecs_per_tick));
 +		return;
@@ -1228,7 +1279,7 @@ index 55df2a8f0..45dedce84 100644
  	vlag = avruntime - se->vruntime;
  	limit = calc_delta_fair(max_t(u64, 2*se->slice, TICK_NSEC), se);
 +#ifdef CONFIG_SCHED_BORE
-+	if (static_branch_unlikely(&sched_bore_key))
++	if (static_branch_likely(&sched_bore_key))
 +		limit >>= 1;
 +#endif /* CONFIG_SCHED_BORE */
  
@@ -1242,7 +1293,7 @@ index 55df2a8f0..45dedce84 100644
 -		return curr;
 +	if (sched_feat(RUN_TO_PARITY) && curr && curr->vlag == curr->deadline) {
 +#ifdef CONFIG_SCHED_BORE
-+		if (static_branch_unlikely(&sched_bore_key)) {
++		if (static_branch_likely(&sched_bore_key)) {
 +			if ((static_branch_likely(&sched_burst_protect_slice_cond_key) ||
 +			     static_branch_unlikely(&sched_burst_protect_slice_prefer_key)) &&
 +			    (!entity_is_task(curr) || !bore_is_futex_waiting(task_of(curr))))
@@ -1273,7 +1324,26 @@ index 55df2a8f0..45dedce84 100644
  			    unsigned long weight)
  {
  	bool curr = cfs_rq->curr == se;
-@@ -5211,11 +5248,10 @@ static inline void update_misfit_status(struct task_struct *p, struct rq *rq) {}
+@@ -3902,10 +3939,18 @@ void reweight_task(struct task_struct *p, int prio)
+ 	struct sched_entity *se = &p->se;
+ 	struct cfs_rq *cfs_rq = cfs_rq_of(se);
+ 	struct load_weight *load = &se->load;
++#ifdef CONFIG_SCHED_BORE
++	struct load_weight lw;
++
++	load_weight_of_prio_bore(prio, &lw);
++	reweight_entity(cfs_rq, se, lw.weight);
++	load->inv_weight = lw.inv_weight;
++#else /* !CONFIG_SCHED_BORE */
+ 	unsigned long weight = scale_load(sched_prio_to_weight[prio]);
+ 
+ 	reweight_entity(cfs_rq, se, weight);
+ 	load->inv_weight = sched_prio_to_wmult[prio];
++#endif /* CONFIG_SCHED_BORE */
+ }
+ EXPORT_SYMBOL_GPL(reweight_task);
+ 
+@@ -5211,11 +5256,10 @@ static inline void update_misfit_status(struct task_struct *p, struct rq *rq) {}
  static void
  place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
  {
@@ -1286,26 +1356,26 @@ index 55df2a8f0..45dedce84 100644
  
  	/*
  	 * Due to how V is constructed as the weighted average of entities,
-@@ -5295,6 +5331,18 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
+@@ -5295,6 +5339,18 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
  
  	se->vruntime = vruntime - lag;
  
 +#ifdef CONFIG_SCHED_BORE
-+	if (static_branch_unlikely(&sched_bore_key) &&
++	if (static_branch_likely(&sched_bore_key) &&
 +	    entity_is_task(se) &&
 +	    bore_is_futex_waiting(task_of(se)))
 +		goto vslice_found;
 +#endif /* CONFIG_SCHED_BORE */
 +	vslice = calc_delta_fair(se->slice, se);
 +#ifdef CONFIG_SCHED_BORE
-+	if (static_branch_unlikely(&sched_bore_key))
++	if (static_branch_likely(&sched_bore_key))
 +		vslice >>= !!(flags & (ENQUEUE_INITIAL | ENQUEUE_WAKEUP));
 +	else
 +#endif /* CONFIG_SCHED_BORE */
  	/*
  	 * When joining the competition; the exisiting tasks will be,
  	 * on average, halfway through their slice, as such start tasks
-@@ -5303,10 +5351,23 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
+@@ -5303,10 +5359,23 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
  	if (sched_feat(PLACE_DEADLINE_INITIAL) && (flags & ENQUEUE_INITIAL))
  		vslice /= 2;
  
@@ -1317,7 +1387,7 @@ index 55df2a8f0..45dedce84 100644
  	 */
  	se->deadline = se->vruntime + vslice;
 +#ifdef CONFIG_SCHED_BORE
-+	if (static_branch_unlikely(&sched_bore_key) &&
++	if (static_branch_likely(&sched_bore_key) &&
 +	    static_branch_unlikely(&sched_credit_key) &&
 +	    entity_is_task(se) && (flags & ENQUEUE_WAKEUP)) {
 +		u64 credit = bore_credit_ns(task_of(se));
@@ -1329,19 +1399,20 @@ index 55df2a8f0..45dedce84 100644
  	trace_android_rvh_place_entity(cfs_rq, se, flags, &vruntime);
  }
  
-@@ -6886,6 +6947,19 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
+@@ -6886,6 +6955,20 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
  
  	util_est_dequeue(&rq->cfs, p);
  
 +#ifdef CONFIG_SCHED_BORE
-+	if (static_branch_unlikely(&sched_bore_key) &&
++	if (static_branch_likely(&sched_bore_key) &&
 +	    (flags & DEQUEUE_SLEEP) && entity_is_task(se)) {
 +		cfs_rq = cfs_rq_of(se);
 +		if (cfs_rq->curr == se)
 +			update_curr(cfs_rq);
 +		bore_note_sleep(p, rq_clock(rq));
 +		if (p->in_iowait ||
-+		    !(READ_ONCE(p->__state) & TASK_UNINTERRUPTIBLE))
++		    !(READ_ONCE(p->__state) &
++		      (TASK_UNINTERRUPTIBLE | TASK_RTLOCK_WAIT)))
 +			restart_burst_bore(p);
 +	}
 +#endif /* CONFIG_SCHED_BORE */
@@ -1349,13 +1420,13 @@ index 55df2a8f0..45dedce84 100644
  	for_each_sched_entity(se) {
  		cfs_rq = cfs_rq_of(se);
  		dequeue_entity(cfs_rq, se, flags);
-@@ -8449,6 +8523,19 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
+@@ -8449,6 +8532,19 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
  	if (ignore)
  		return;
  
 +#ifdef CONFIG_SCHED_BORE
 +	if (sched_feat(RUN_TO_PARITY) &&
-+	    static_branch_unlikely(&sched_bore_key) &&
++	    static_branch_likely(&sched_bore_key) &&
 +	    static_branch_likely(&sched_burst_protect_slice_cond_key) &&
 +	    se->vlag == se->deadline &&
 +	    (static_branch_unlikely(&sched_burst_protect_slice_prefer_key)
@@ -1369,7 +1440,7 @@ index 55df2a8f0..45dedce84 100644
  	/*
  	 * XXX pick_eevdf(cfs_rq) != se ?
  	 */
-@@ -8679,16 +8766,25 @@ static void yield_task_fair(struct rq *rq)
+@@ -8679,16 +8775,25 @@ static void yield_task_fair(struct rq *rq)
  	/*
  	 * Are we the only task in the tree?
  	 */
@@ -1395,19 +1466,18 @@ index 55df2a8f0..45dedce84 100644
  	/*
  	 * Tell update_rq_clock() that we've just updated,
  	 * so we don't do microscopic update in schedule()
-@@ -12994,6 +13090,10 @@ static void switched_from_fair(struct rq *rq, struct task_struct *p)
+@@ -12994,6 +13099,9 @@ static void switched_from_fair(struct rq *rq, struct task_struct *p)
  static void switched_to_fair(struct rq *rq, struct task_struct *p)
  {
  	attach_task_cfs_rq(p);
 +#ifdef CONFIG_SCHED_BORE
-+	reset_task_bore(p);
 +	set_load_weight(p, true);
 +#endif /* CONFIG_SCHED_BORE */
  
  	if (task_on_rq_queued(p)) {
  		/*
 diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h
-index 410c62941..86d2d9670 100644
+index 410c629411..86d2d96709 100644
 --- a/kernel/sched/sched.h
 +++ b/kernel/sched/sched.h
 @@ -2011,6 +2011,12 @@ static inline void dirty_sched_domain_sysctl(int cpu)

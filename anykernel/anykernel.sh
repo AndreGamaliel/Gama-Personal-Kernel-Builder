@@ -57,95 +57,25 @@ fi
 # Auto-install KSU/Magisk service.d script to apply boot tuning after HyperOS post_boot
 if [ -d "/data/adb" ]; then
     mkdir -p /data/adb/service.d 2>/dev/null
-    rm -f /data/adb/service.d/99-luminaire-adios.sh /data/adb/service.d/99-justthetip-adios.sh 2>/dev/null
+    rm -f /data/adb/service.d/99-luminaire-adios.sh /data/adb/service.d/99-justthetip-adios.sh \
+          /data/adb/justthetip_bore.mode /data/adb/.justthetip_bore_watcher.pid 2>/dev/null
     cat << 'EOF' > /data/adb/service.d/99-justthetip-tuning.sh
 #!/system/bin/sh
 # Installed by JustTheTip AnyKernel3 flasher.
 # 1. Boot tuning: ADIOS, UFS, BBRv3 + fq/CAKE mobile/tether network, VM, ZRAM.
-# 2. BORE v7.0.4 control + HyperOS WildBoost auto-trigger watcher.
-# 3. Lightweight mobile-data & USB/Wi-Fi tethering qdisc watcher (zero-fork idle).
+#    (BORE v7.0.6 boots ON natively in the kernel — no watcher or tile needed.)
+# 2. Lightweight mobile-data & USB/Wi-Fi tethering qdisc watcher (zero-fork idle).
 #
-# Shared mode file (single source of truth for watcher + Quick Settings tile):
-#   /data/adb/justthetip_bore.mode -> "auto" (default) | "on" | "off"
 # Optional carrier anti-throttle flag (disabled by default to keep full BPF offload):
 #   /data/adb/justthetip_tether_ttl65 -> "1" to normalize tethered IPv4/IPv6 TTL/HL=65
 #
-# CLI usage (invoked by JustTheTip BORE Quick Settings Tile or Termux):
-#   99-justthetip-tuning.sh --bore-mode <auto|on|off>
-#   99-justthetip-tuning.sh --cycle-bore
-#   99-justthetip-tuning.sh --bore-status
+# CLI usage (Termux / adb shell):
 #   99-justthetip-tuning.sh --net-apply
 #   99-justthetip-tuning.sh --net-status
 #   99-justthetip-tuning.sh --tether-ttl <on|off|status>
 
-BORE_NODE="/proc/sys/kernel/sched_bore"
-BORE_MODE_FILE="/data/adb/justthetip_bore.mode"
-BORE_PID_FILE="/data/adb/.justthetip_bore_watcher.pid"
+NET_PID_FILE="/data/adb/.justthetip_net_watcher.pid"
 TETHER_TTL_FILE="/data/adb/justthetip_tether_ttl65"
-
-read_bore_mode() {
-    local m
-    m=$(cat "$BORE_MODE_FILE" 2>/dev/null | tr -d '\r\n ')
-    case "$m" in
-        auto|on|off) echo "$m" ;;
-        *) echo "auto" ;;
-    esac
-}
-
-write_bore_mode() {
-    local tmp="${BORE_MODE_FILE}.tmp.$$"
-    printf '%s\n' "$1" > "$tmp" 2>/dev/null && mv -f "$tmp" "$BORE_MODE_FILE" 2>/dev/null
-    chmod 0644 "$BORE_MODE_FILE" 2>/dev/null
-}
-
-read_bore_val() {
-    if [ -r "$BORE_NODE" ]; then
-        cat "$BORE_NODE" 2>/dev/null | tr -d '\r\n '
-    else
-        echo "unsupported"
-    fi
-}
-
-set_bore_val() {
-    local target="$1" cur
-    [ -w "$BORE_NODE" ] || return 0
-    cur=$(cat "$BORE_NODE" 2>/dev/null | tr -d '\r\n ')
-    [ "$cur" = "$target" ] && return 0
-    echo "$target" > "$BORE_NODE" 2>/dev/null
-}
-
-read_gb_boosting() {
-    local v
-    v=$(settings get secure gb_boosting 2>/dev/null | tr -d '\r\n ')
-    [ "$v" = "1" ] && echo 1 || echo 0
-}
-
-is_screen_on() {
-    local b f
-    for f in /sys/class/backlight/panel0-backlight/brightness /sys/class/backlight/*/brightness; do
-        if [ -r "$f" ]; then
-            b=$(cat "$f" 2>/dev/null | tr -d '\r\n ')
-            [ -n "$b" ] && [ "$b" -gt 0 ] 2>/dev/null && return 0 || return 1
-        fi
-    done
-    if [ -r /sys/class/drm/card0-DSI-1/dpms ]; then
-        [ "$(cat /sys/class/drm/card0-DSI-1/dpms 2>/dev/null)" = "On" ] && return 0 || return 1
-    fi
-    return 0
-}
-
-apply_bore_now() {
-    local mode="$1" boost
-    [ -w "$BORE_NODE" ] || return 0
-    case "$mode" in
-        on)  set_bore_val 1 ;;
-        off) set_bore_val 0 ;;
-        *)
-            boost=$(read_gb_boosting)
-            set_bore_val "$boost"
-            ;;
-    esac
-}
 
 apply_tether_ttl() {
     local enabled="0"
@@ -250,11 +180,10 @@ print_net_status() {
     fi
 }
 
-start_bore_watcher() {
-    [ -w "$BORE_NODE" ] || return 0
+start_net_watcher() {
     local old_pid
-    if [ -r "$BORE_PID_FILE" ]; then
-        old_pid=$(cat "$BORE_PID_FILE" 2>/dev/null | tr -d '\r\n ')
+    if [ -r "$NET_PID_FILE" ]; then
+        old_pid=$(cat "$NET_PID_FILE" 2>/dev/null | tr -d '\r\n ')
         if [ -n "$old_pid" ] && [ -d "/proc/$old_pid" ]; then
             if grep -q "99-justthetip-tuning.sh" "/proc/$old_pid/cmdline" 2>/dev/null; then
                 return 0
@@ -263,100 +192,28 @@ start_bore_watcher() {
     fi
 
     (
-        net_tick=0
         last_ifaces=""
         while true; do
-            mode=$(read_bore_mode)
-            case "$mode" in
-                on)
-                    set_bore_val 1
-                    sleep 5
-                    ;;
-                off)
-                    set_bore_val 0
-                    sleep 5
-                    ;;
-                auto)
-                    if is_screen_on; then
-                        boost=$(read_gb_boosting)
-                        # Re-check mode right before writing so tile changes never race
-                        if [ "$(read_bore_mode)" = "auto" ]; then
-                            set_bore_val "$boost"
-                        fi
-                        sleep 2
-                    else
-                        if [ "$(read_bore_mode)" = "auto" ]; then
-                            set_bore_val 0
-                        fi
-                        sleep 8
-                    fi
-                    ;;
-            esac
-
-            # Lightweight mobile/tether qdisc check every ~5 ticks
-            net_tick=$((net_tick + 1))
-            if [ "$net_tick" -ge 5 ]; then
-                net_tick=0
-                cur_qd=$(cat /proc/sys/net/core/default_qdisc 2>/dev/null | tr -d '\r\n ')
-                cur_ifaces=""
-                for p in /sys/class/net/rmnet_data* /sys/class/net/ncm* /sys/class/net/rndis* /sys/class/net/ap* /sys/class/net/swlan* /sys/class/net/wlan1; do
-                    [ -d "$p" ] || continue
-                    st=$(cat "${p}/operstate" 2>/dev/null | tr -d '\r\n ')
-                    [ "$st" = "down" ] && continue
-                    cur_ifaces="${cur_ifaces}${p##*/},"
-                done
-                if [ "$cur_qd" != "fq" ] || [ "$cur_ifaces" != "$last_ifaces" ]; then
-                    apply_net_qdiscs
-                    last_ifaces="$cur_ifaces"
-                fi
+            cur_qd=$(cat /proc/sys/net/core/default_qdisc 2>/dev/null | tr -d '\r\n ')
+            cur_ifaces=""
+            for p in /sys/class/net/rmnet_data* /sys/class/net/ncm* /sys/class/net/rndis* /sys/class/net/ap* /sys/class/net/swlan* /sys/class/net/wlan1; do
+                [ -d "$p" ] || continue
+                st=$(cat "${p}/operstate" 2>/dev/null | tr -d '\r\n ')
+                [ "$st" = "down" ] && continue
+                cur_ifaces="${cur_ifaces}${p##*/},"
+            done
+            if [ "$cur_qd" != "fq" ] || [ "$cur_ifaces" != "$last_ifaces" ]; then
+                apply_net_qdiscs
+                last_ifaces="$cur_ifaces"
             fi
+            sleep 10
         done
     ) </dev/null >/dev/null 2>&1 &
-    echo $! > "$BORE_PID_FILE" 2>/dev/null
+    echo $! > "$NET_PID_FILE" 2>/dev/null
 }
 
-print_bore_status() {
-    local mode bore boost
-    mode=$(read_bore_mode)
-    bore=$(read_bore_val)
-    boost=$(read_gb_boosting)
-    echo "mode=${mode} bore=${bore} boosting=${boost}"
-}
-
-# Handle CLI invocations from Quick Settings tile or shell immediately
+# Handle CLI invocations immediately
 case "$1" in
-    --bore-status)
-        print_bore_status
-        exit 0
-        ;;
-    --bore-mode)
-        case "$2" in
-            auto|on|off)
-                write_bore_mode "$2"
-                apply_bore_now "$2"
-                start_bore_watcher
-                print_bore_status
-                exit 0
-                ;;
-            *)
-                echo "Usage: $0 --bore-mode <auto|on|off>" >&2
-                exit 1
-                ;;
-        esac
-        ;;
-    --cycle-bore)
-        cur_mode=$(read_bore_mode)
-        case "$cur_mode" in
-            auto) next_mode="on" ;;
-            on)   next_mode="off" ;;
-            *)    next_mode="auto" ;;
-        esac
-        write_bore_mode "$next_mode"
-        apply_bore_now "$next_mode"
-        start_bore_watcher
-        print_bore_status
-        exit 0
-        ;;
     --net-apply)
         apply_net_tuning
         print_net_status
@@ -412,8 +269,9 @@ esac
         [ -f "$dev/queue/iostats" ] && echo 0 > "$dev/queue/iostats" 2>/dev/null
     done
 
-    # 2. Network: BBRv3 + fq/CAKE mobile data & USB/Wi-Fi tethering tuning
+    # 2. Network: BBRv3 + fq/CAKE mobile data & USB/Wi-Fi tethering tuning + lightweight watcher
     apply_net_tuning
+    start_net_watcher
 
     # 3. Memory / VM: disable watermark boost storms + keep le9uo protection active
     [ -f /proc/sys/vm/watermark_boost_factor ] && echo 0 > /proc/sys/vm/watermark_boost_factor 2>/dev/null
@@ -447,13 +305,6 @@ esac
                     ;;
             esac
         fi
-    fi
-
-    # 5. BORE v7.0.4 + HyperOS WildBoost Auto-Trigger Watcher
-    if [ -w "$BORE_NODE" ]; then
-        [ -f "$BORE_MODE_FILE" ] || write_bore_mode "auto"
-        apply_bore_now "$(read_bore_mode)"
-        start_bore_watcher
     fi
 ) &
 EOF

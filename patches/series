@@ -1,4 +1,4 @@
-# patches/series — Applied in order onto pinned ACK android15-6.6-lts (6.6.165).
+# patches/series — Applied in order onto pinned ACK android15-6.6-lts (6.6.166).
 # Strictly checked with `git apply --check` (zero fuzz) before applying.
 #
 # Columns: <patch-file> <config-switch-or-dash> <System.map-probe-symbol-or-dash>
@@ -44,5 +44,5 @@
 99f-backport-mglru-try-to-inc-min-seq-fastpath.patch  -               -
 # 16) ZSTD: upgrade in-kernel lib/zstd v1.5.2 -> v1.5.7 (65d1f5507ed2, GKI KMI-safe)
 99g-backport-zstd-1.5.7.patch                         CONFIG_ZSTD_COMPRESS -
-# 17) BORE CPU Scheduler v7.0.4 (firelzrd/bore-scheduler, GKI KMI-safe, boots OFF via kernel.sched_bore=0)
-99h-backport-bore-7.0.4-gki.patch                     CONFIG_SCHED_BORE    sched_init_bore
+# 17) BORE CPU Scheduler v7.0.6 (firelzrd/bore-scheduler, GKI KMI-safe, boots ON via kernel.sched_bore=1)
+99h-backport-bore-7.0.6-gki.patch                     CONFIG_SCHED_BORE    sched_init_bore

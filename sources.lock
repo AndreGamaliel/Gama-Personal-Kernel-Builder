@@ -3,10 +3,10 @@
 # Any variable here can be overridden via environment variables.
 
 # ── Kernel Source: Clean ACK android15-6.6-lts (standalone JustTheTip-6.6 repo)
-# ACK android15-6.6-lts (212c9ae8e217) merged with Linux 6.6.166 (GKI KMI-safe).
+# Official Google ACK android15-6.6-lts (6.6.166 @ 560b5a4e0cc5, Dec 23 2026).
 KERNEL_COMMON_URL="https://github.com/AndreGamaliel/JustTheTip-6.6.git"
 KERNEL_COMMON_BRANCH="android15-6.6-lts"
-KERNEL_COMMON_REF="7dca5250c0ead0fad02f7b05be5a36605d407f40"
+KERNEL_COMMON_REF="17c06bceb311827fc9e2ba399c0e9c06cd261418"
 KERNEL_COMMON_VERSION="6.6.166"
 
 # ── KernelSU-Next ("Wild" pershoot dev-susfs fork, built-in SUSFS) ───────────
@@ -26,8 +26,9 @@ BBG_REPO="https://github.com/vc-teahouse/Baseband-guard.git"
 BBG_BRANCH="main"
 
 # ── NoMount (in-RAM VFS path redirection, built-in CONFIG_NOMOUNT=y) ─────────
+# v2.4.0 + post-release kernel fixes (#146 overlay proxied backing, #148 exclude tmpfs)
 NOMOUNT_REPO="https://github.com/maxsteeel/nomount.git"
-NOMOUNT_REF="v2.4.0"
+NOMOUNT_REF="cd1cc931bafe07aafa42a5836fcaef0175a9d05a"
 
 # ── AnyKernel3 ───────────────────────────────────────────────────────────────
 ANYKERNEL_REPO="https://github.com/osm0sis/AnyKernel3.git"
