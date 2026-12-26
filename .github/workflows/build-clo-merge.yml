@@ -1,0 +1,187 @@
+name: Build JustTheTip x CLO r18-rel Kernel (POCO F7 onyx / HOS4 GKI 6.6)
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: 'Kernel variant to build'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - ksunext
+          - vanilla
+      lto:
+        description: 'Clang LTO mode'
+        required: true
+        default: 'full'
+        type: choice
+        options:
+          - full
+          - thin
+      clang:
+        description: 'Clang toolchain (system = Ubuntu 24.04 Clang 18)'
+        required: true
+        default: 'system'
+        type: choice
+        options:
+          - system
+          - neutron
+          - aosp
+          - zyc
+      hz:
+        description: 'Kernel timer frequency (Hz)'
+        required: true
+        default: '300'
+        type: choice
+        options:
+          - '300'
+          - '250'
+          - '500'
+          - '1000'
+      kernel_name:
+        description: 'LOCALVERSION suffix'
+        required: true
+        default: '-JustTheTip-CLO'
+        type: string
+
+concurrency:
+  group: build-clo-merge-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      variants: ${{ steps.set.outputs.variants }}
+    steps:
+      - id: set
+        run: |
+          if [ "${{ inputs.variant }}" = "both" ]; then
+            echo 'variants=["ksunext","vanilla"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'variants=["${{ inputs.variant }}"]' >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJson(needs.plan.outputs.variants) }}
+    steps:
+      - name: Free disk space & add 12 GB swapfile (for Full LTO)
+        run: |
+          set -euo pipefail
+          echo "=== Disk before cleanup ==="
+          df -h
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost \
+            /usr/local/.ghcup || true
+          sudo swapoff -a || true
+          MNT_AVAIL=$(df -BG --output=avail /mnt 2>/dev/null | tail -n1 | tr -dc '0-9' || echo 0)
+          if [ -d /mnt ] && [ "${MNT_AVAIL:-0}" -ge 14 ]; then
+            SWAP_TARGET="/mnt/swapfile"
+          else
+            SWAP_TARGET="/swapfile"
+          fi
+          echo "Creating 12G swapfile at ${SWAP_TARGET} (/mnt avail=${MNT_AVAIL}G)"
+          sudo fallocate -l 12G "$SWAP_TARGET"
+          sudo chmod 600 "$SWAP_TARGET"
+          sudo mkswap "$SWAP_TARGET"
+          sudo swapon "$SWAP_TARGET"
+          echo "=== Disk & memory after setup ==="
+          df -h
+          free -h
+
+      - name: Checkout builder repository
+        uses: actions/checkout@v4
+
+      - name: Install Ubuntu 24.04 kernel build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            git curl tar xz-utils zstd lz4 zip unzip make gcc g++ bc bison flex \
+            python3 perl jq ccache dwarves rsync patch openssl device-tree-compiler \
+            clang lld llvm libssl-dev libelf-dev zlib1g-dev pkg-config ca-certificates
+
+      - name: Preflight check & fetch addons
+        run: |
+          set -euo pipefail
+          ./scripts/check_env.sh "${{ inputs.clang }}" "${{ inputs.lto }}"
+          ./scripts/fetch_sources.sh --only ksunext
+          ./scripts/fetch_sources.sh --only susfs
+          ./scripts/fetch_sources.sh --only bbg
+          ./scripts/fetch_sources.sh --only nomount
+          ./scripts/fetch_sources.sh --only anykernel
+
+      - name: Merge JustTheTip-6.6 x Paw-Kernel (CLO r18-rel) & stage for build
+        run: |
+          set -euo pipefail
+          ./clo-merge/scripts/try_merge.sh --mode ack-3way --resolve
+          rm -rf .build/kernel-source
+          mv .build/clo-merge-work/merged .build/kernel-source
+          cp -f clo-merge/patches/20-ntsync-mainline-clo.patch patches/20-ntsync-mainline.patch
+          df -h
+
+      - name: Build ${{ matrix.variant }} CLO-merged kernel (${{ inputs.lto }} LTO, ${{ inputs.hz }}Hz)
+        run: |
+          set -euo pipefail
+          nice -n 10 ./scripts/local_build.sh "${{ matrix.variant }}" \
+            --clang "${{ inputs.clang }}" \
+            --lto "${{ inputs.lto }}" \
+            --hz "${{ inputs.hz }}" \
+            --name "${{ inputs.kernel_name }}" \
+            2>&1 | tee build-${{ matrix.variant }}.log
+
+      - name: Tag release zip as JustTheTip-CLO & write summary
+        if: success()
+        run: |
+          set -euo pipefail
+          ORIG_ZIP="$(ls -1 out/release/JustTheTip-${{ matrix.variant }}-*.zip | head -n1)"
+          CLO_ZIP="${ORIG_ZIP/JustTheTip-/JustTheTip-CLO-}"
+          mv "$ORIG_ZIP" "$CLO_ZIP"
+          rm -f "${ORIG_ZIP}.sha256"
+          (cd out/release && sha256sum "$(basename "$CLO_ZIP")" > "$(basename "$CLO_ZIP").sha256")
+          SHA="$(cat "${CLO_ZIP}.sha256")"
+          SIZE="$(du -h "$CLO_ZIP" | awk '{print $1}')"
+          KMI="$(grep 'GKI KMI check:' build-${{ matrix.variant }}.log | tail -n1 || true)"
+          ML="$(grep 'module_layout:' build-${{ matrix.variant }}.log | tail -n1 || true)"
+          UTS="$(grep 'UTS_RELEASE' out/${{ matrix.variant }}/include/generated/utsrelease.h || true)"
+          {
+            echo "## JustTheTip x CLO r18-rel (${{ matrix.variant }}) — Build Succeeded"
+            echo ""
+            echo "- **Base:** \`JustTheTip-6.6\` (ACK 6.6.166) × \`Paw-Kernel\` (\`kernel.lnx.6.6.r18-rel\`, CLO-priority merge)"
+            echo "- **Artifact:** \`$(basename "$CLO_ZIP")\` (${SIZE})"
+            echo "- **SHA-256:** \`${SHA}\`"
+            echo "- **Release:** \`${UTS}\`"
+            echo "- **LTO / Hz / Clang:** \`${{ inputs.lto }}\` / \`${{ inputs.hz }}Hz\` / \`${{ inputs.clang }}\`"
+            echo "- **KMI Gate:** \`${KMI}\`"
+            echo "- **module_layout:** \`${ML}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload flashable AnyKernel3 zip & SHA-256
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: JustTheTip-CLO-${{ matrix.variant }}-${{ inputs.lto }}lto-${{ inputs.hz }}hz
+          path: |
+            out/release/JustTheTip-CLO-${{ matrix.variant }}-*.zip
+            out/release/JustTheTip-CLO-${{ matrix.variant }}-*.zip.sha256
+          retention-days: 14
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-clo-log-${{ matrix.variant }}
+          path: build-${{ matrix.variant }}.log
+          retention-days: 7
