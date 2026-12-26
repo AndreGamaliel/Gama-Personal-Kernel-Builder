@@ -82,7 +82,24 @@ ensure_ref() {
     return 0
   fi
   log "Fetching ${label} (${ref:0:12})..."
-  git -C "$MERGED" fetch --depth=1 "$remote" "$ref"
+  if [[ "$remote" == "ack" ]]; then
+    # Fetch ACK into an isolated temp bare repo and import as a non-shallow tree commit
+    # so $MERGED never mixes multiple .git/shallow roots (fixes Git 2.56+ 'shallow file has changed')
+    local ack_tmp="${WORK}/ack-fetch.git"
+    rm -rf "$ack_tmp"
+    git init -q --bare "$ack_tmp"
+    git -C "$ack_tmp" fetch -q --depth=1 --no-tags "https://android.googlesource.com/kernel/common" "$ref"
+    local ack_tree ack_syn
+    ack_tree="$(git -C "$ack_tmp" rev-parse FETCH_HEAD^{tree})"
+    ack_syn="$(git -C "$ack_tmp" -c user.name="clo-merge" -c user.email="clo-merge@local" commit-tree "$ack_tree" -m "ACK base ${ref:0:12}")"
+    git -C "$ack_tmp" update-ref refs/heads/ack-snap "$ack_syn"
+    git -C "$MERGED" fetch -q "$ack_tmp" refs/heads/ack-snap:refs/clo-cache/ack-base
+    rm -rf "$ack_tmp"
+  else
+    # JustTheTip-6.6 (4 commits) and Paw-Kernel (1 commit) are already compact standalone repos;
+    # fetching without --depth=1 keeps $MERGED completely non-shallow.
+    git -C "$MERGED" fetch --no-tags "$remote" "$ref"
+  fi
 }
 
 resolve_conflicts_clo_priority() {
@@ -277,9 +294,12 @@ log "Workspace base set to JustTheTip-6.6 (${JTT_SHA:0:12}, $(awk -F' = ' '/^VER
 # 2. Perform selected merge strategy
 MERGE_RC=0
 if [[ "$MODE" == "ack-3way" ]]; then
-  ensure_ref ack "$CLO_UPSTREAM_ACK_SHA" "CLO ACK base (${CLO_UPSTREAM_ACK_TAG})"
-  ACK_BASE="$CLO_UPSTREAM_ACK_SHA"
-  git -C "$MERGED" update-ref refs/clo-cache/ack-base "$ACK_BASE"
+  if ! git -C "$MERGED" rev-parse --verify -q refs/clo-cache/ack-base >/dev/null 2>&1; then
+    ensure_ref ack "$CLO_UPSTREAM_ACK_SHA" "CLO ACK base (${CLO_UPSTREAM_ACK_TAG})"
+  else
+    log "Using cached CLO ACK base (${CLO_UPSTREAM_ACK_TAG})"
+  fi
+  ACK_BASE="$(git -C "$MERGED" rev-parse refs/clo-cache/ack-base)"
 
   log "Running true 3-way tree merge: base=ACK(${ACK_BASE:0:12}), ours=JustTheTip-6.6(${JTT_SHA:0:12}), theirs=Paw-Kernel(${PAW_SHA:0:12})..."
   JTT_TREE="$(git -C "$MERGED" rev-parse "${JTT_SHA}^{tree}")"
