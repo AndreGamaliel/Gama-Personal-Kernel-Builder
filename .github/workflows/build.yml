@@ -67,13 +67,13 @@ jobs:
   build:
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
         variant: ${{ fromJson(needs.plan.outputs.variants) }}
     steps:
-      - name: Free disk space & add 12 GB swapfile (for Full LTO)
+      - name: Free disk space & add 16 GB swapfile (hardened for Full LTO)
         run: |
           set -euo pipefail
           echo "=== Disk before cleanup ==="
@@ -87,16 +87,17 @@ jobs:
             /usr/local/.ghcup || true
           sudo swapoff -a || true
           MNT_AVAIL=$(df -BG --output=avail /mnt 2>/dev/null | tail -n1 | tr -dc '0-9' || echo 0)
-          if [ -d /mnt ] && [ "${MNT_AVAIL:-0}" -ge 14 ]; then
+          if [ -d /mnt ] && [ "${MNT_AVAIL:-0}" -ge 18 ]; then
             SWAP_TARGET="/mnt/swapfile"
           else
             SWAP_TARGET="/swapfile"
           fi
-          echo "Creating 12G swapfile at ${SWAP_TARGET} (/mnt avail=${MNT_AVAIL}G)"
-          sudo fallocate -l 12G "$SWAP_TARGET"
+          echo "Creating 16G swapfile at ${SWAP_TARGET} (/mnt avail=${MNT_AVAIL}G)"
+          sudo fallocate -l 16G "$SWAP_TARGET"
           sudo chmod 600 "$SWAP_TARGET"
           sudo mkswap "$SWAP_TARGET"
           sudo swapon "$SWAP_TARGET"
+          sudo sysctl -w vm.swappiness=20 || true
           echo "=== Disk & memory after setup ==="
           df -h
           free -h
@@ -135,10 +136,13 @@ jobs:
       - name: Build ${{ matrix.variant }} kernel (${{ inputs.lto }} LTO, ${{ inputs.hz }}Hz)
         run: |
           set -euo pipefail
-          nice -n 10 ./scripts/local_build.sh "${{ matrix.variant }}" \
+          JOBS="$(nproc)"
+          [ "${{ inputs.lto }}" = "full" ] && JOBS=3
+          ionice -c 3 nice -n 15 ./scripts/local_build.sh "${{ matrix.variant }}" \
             --clang "${{ inputs.clang }}" \
             --lto "${{ inputs.lto }}" \
             --hz "${{ inputs.hz }}" \
+            --jobs "${JOBS}" \
             --name "${{ inputs.kernel_name }}" \
             2>&1 | tee build-${{ matrix.variant }}.log
 

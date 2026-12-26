@@ -2,6 +2,7 @@
 # Strictly checked with `git apply --check` (zero fuzz) before applying.
 #
 # Columns: <patch-file> <config-switch-or-dash> <System.map-probe-symbol-or-dash>
+01-fix-clang21-kcfi-full-lto.patch          -                         -
 05-gki-protect-no-module-exports.patch      -                         -
 06-openssl4-extract-cert.patch              -                         -
 07-droidspaces-sysvipc-kabi.patch           -                         -

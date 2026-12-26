@@ -18,7 +18,7 @@
 # Options:
 #   --clang <system|neutron|aosp|cirrus|weebx|zyc>  Clang toolchain (default: system)
 #   --name <LOCALVERSION>                           Kernel name suffix (default: -JustTheTip)
-#   --lto <thin|none|full>                          LTO mode (default: thin)
+#   --lto <full|thin|none>                          LTO mode (default: full)
 #   --hz <300|250|100|500|1000>                     Timer frequency (default: 300)
 #   --jobs <N>                                      Parallel make jobs (default: nproc)
 #   --no-droidspaces                                Skip Droidspaces Kconfig fragment
@@ -39,13 +39,14 @@ source "${PROJ}/sources.lock"
 VARIANT=""
 CLANG_VARIANT="system"
 KERNEL_NAME="${DEFAULT_KERNEL_NAME:--JustTheTip}"
-LTO_MODE="thin"
+LTO_MODE="full"
 HZ_VAL="300"
 JOBS="$(nproc)"
 ENABLE_DROIDSPACES=1
 ENABLE_REKERNEL=1
 ENABLE_BBG=1
 ENABLE_BOEFFLA=1
+ENABLE_BYPASS=1
 ENABLE_NOMOUNT=1
 CLEAN_OUT=0
 PATCH_ONLY=0
@@ -68,6 +69,7 @@ while [[ $# -gt 0 ]]; do
     --no-rekernel)    ENABLE_REKERNEL=0 ;;
     --no-bbg)         ENABLE_BBG=0 ;;
     --no-boeffla)     ENABLE_BOEFFLA=0 ;;
+    --no-bypass)      ENABLE_BYPASS=0 ;;
     --no-nomount)     ENABLE_NOMOUNT=0 ;;
     --clean)          CLEAN_OUT=1 ;;
     --patch-only)     PATCH_ONLY=1 ;;
@@ -258,6 +260,82 @@ if "boeffla_wl_is_blocked(" not in wk:
     wk = wk[:act_idx] + hook + wk[act_idx:]
     wk_path.write_text(wk)
     print("[+] Hooked wakeup_source_activate() in drivers/base/power/wakeup.c")
+PYEOF
+fi
+
+
+# ── 6b. Integrate GKI Bypass Charging (TCCM V9 & Xiaomi Surge MCA) ───────────
+if [[ "$ENABLE_BYPASS" == 1 ]]; then
+  hdr "Integrating GKI Bypass Charging (TCCM V9 & Xiaomi Surge MCA)"
+  cp -f "${PROJ}/addons/gki_bypass_chg/gki_bypass_chg.h" "${KERNEL_DIR}/drivers/power/supply/"
+  cp -f "${PROJ}/addons/gki_bypass_chg/gki_bypass_chg.c" "${KERNEL_DIR}/drivers/power/supply/"
+  cp -f "${PROJ}/addons/gki_bypass_chg/gki_bypass_chg.h" "${KERNEL_DIR}/include/linux/gki_bypass_chg.h"
+
+  python3 - "$KERNEL_DIR" << 'PYEOF'
+import sys, pathlib
+
+kdir = pathlib.Path(sys.argv[1])
+
+# Wire drivers/power/supply/Kconfig
+kc_path = kdir / "drivers/power/supply/Kconfig"
+kc = kc_path.read_text()
+if "config GKI_BYPASS_CHARGING" not in kc:
+    anchor = "if POWER_SUPPLY\n"
+    if anchor not in kc:
+        sys.exit("[-] GKI Bypass: 'if POWER_SUPPLY' anchor not found in drivers/power/supply/Kconfig")
+    entry = """
+config GKI_BYPASS_CHARGING
+\tbool "GKI KMI-safe Hardware Bypass Charging bridge (TCCM V9 / Surge MCA)"
+\tdefault y
+\thelp
+\t  Exposes /sys/class/qcom-battery/bypass_charging_enable and
+\t  /sys/class/power_supply/battery/{night_charging,bypass_charging}
+\t  to drive hardware bypass charging (Xiaomi Surge MCA charge_enable
+\t  with generic AOSP fallback) without modifying any GKI KMI struct.
+"""
+    kc = kc.replace(anchor, anchor + entry, 1)
+    kc_path.write_text(kc)
+    print("[+] Wired drivers/power/supply/Kconfig for GKI Bypass Charging")
+
+# Wire drivers/power/supply/Makefile
+mk_path = kdir / "drivers/power/supply/Makefile"
+mk = mk_path.read_text()
+mk_line = "obj-$(CONFIG_GKI_BYPASS_CHARGING) += gki_bypass_chg.o\n"
+if mk_line not in mk:
+    mk = mk.rstrip("\n") + "\n" + mk_line
+    mk_path.write_text(mk)
+    print("[+] Wired drivers/power/supply/Makefile for GKI Bypass Charging")
+
+# Hook drivers/base/class.c (class_register & class_unregister) to attach qcom-battery node
+cls_path = kdir / "drivers/base/class.c"
+cls = cls_path.read_text()
+if "#include <linux/gki_bypass_chg.h>" not in cls:
+    inc_anchor = '#include "base.h"'
+    if inc_anchor not in cls:
+        sys.exit("[-] GKI Bypass: '#include \"base.h\"' not found in drivers/base/class.c")
+    cls = cls.replace(inc_anchor, inc_anchor + "\n#include <linux/gki_bypass_chg.h>", 1)
+
+if "gki_bypass_on_class_register(" not in cls:
+    reg_anchor = "\terror = sysfs_create_groups(&cp->subsys.kobj, cls->class_groups);\n\tif (error) {\n\t\tkobject_del(&cp->subsys.kobj);\n\t\tkfree_const(cp->subsys.kobj.name);\n\t\tgoto err_out;\n\t}\n\treturn 0;"
+    if reg_anchor not in cls:
+        sys.exit("[-] GKI Bypass: class_register() anchor not found in drivers/base/class.c")
+    cls = cls.replace(
+        reg_anchor,
+        reg_anchor.replace("\treturn 0;", "\tgki_bypass_on_class_register(cls);\n\treturn 0;"),
+        1,
+    )
+
+if "gki_bypass_on_class_unregister(" not in cls:
+    unreg_anchor = "\tsysfs_remove_groups(&sp->subsys.kobj, cls->class_groups);"
+    if unreg_anchor not in cls:
+        sys.exit("[-] GKI Bypass: class_unregister() anchor not found in drivers/base/class.c")
+    cls = cls.replace(
+        unreg_anchor,
+        "\tgki_bypass_on_class_unregister(cls);\n" + unreg_anchor,
+        1,
+    )
+cls_path.write_text(cls)
+print("[+] Hooked class_register()/class_unregister() in drivers/base/class.c")
 PYEOF
 fi
 
@@ -457,6 +535,10 @@ if [[ "$ENABLE_BOEFFLA" == 0 ]]; then
   "${KERNEL_DIR}/scripts/config" --file "${OUT_DIR}/.config" -d CONFIG_BOEFFLA_WL_BLOCKER
 fi
 
+if [[ "$ENABLE_BYPASS" == 0 ]]; then
+  "${KERNEL_DIR}/scripts/config" --file "${OUT_DIR}/.config" -d CONFIG_GKI_BYPASS_CHARGING
+fi
+
 if [[ "$ENABLE_BBG" == 1 ]]; then
   "${KERNEL_DIR}/scripts/config" --file "${OUT_DIR}/.config" -e CONFIG_BBG
   CUR_LSM="$(grep '^CONFIG_LSM=' "${OUT_DIR}/.config" | sed 's/^CONFIG_LSM="//;s/"$//' || true)"
@@ -498,6 +580,7 @@ REQUIRED_CFGS=(
   CONFIG_USB_CONFIGFS_F_HID
 )
 [[ "$ENABLE_BOEFFLA" == 1 ]]     && REQUIRED_CFGS+=(CONFIG_BOEFFLA_WL_BLOCKER)
+[[ "$ENABLE_BYPASS" == 1 ]]      && REQUIRED_CFGS+=(CONFIG_GKI_BYPASS_CHARGING)
 [[ "$ENABLE_BBG" == 1 ]]         && REQUIRED_CFGS+=(CONFIG_BBG)
 [[ "$ENABLE_NOMOUNT" == 1 ]]     && REQUIRED_CFGS+=(CONFIG_NOMOUNT)
 [[ "$ENABLE_DROIDSPACES" == 1 ]] && REQUIRED_CFGS+=(CONFIG_SYSVIPC CONFIG_IPC_NS CONFIG_PID_NS CONFIG_POSIX_MQUEUE CONFIG_DEVTMPFS CONFIG_OVERLAY_FS)
@@ -537,6 +620,7 @@ REQUIRED_SYMS=(
   tcp_brutal_ops
 )
 [[ "$ENABLE_BOEFFLA" == 1 ]]  && REQUIRED_SYMS+=(boeffla_wl_blocker_init)
+[[ "$ENABLE_BYPASS" == 1 ]]   && REQUIRED_SYMS+=(gki_bypass_chg_init)
 [[ "$VARIANT" == "ksunext" ]] && REQUIRED_SYMS+=(kernelsu_init susfs_init)
 
 for sym in "${REQUIRED_SYMS[@]}"; do

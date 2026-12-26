@@ -1,10 +1,10 @@
 # configs/base.fragment — GKI KMI-safe feature set for POCO F7 (onyx, HOS4)
 # Merged on top of arch/arm64/configs/gki_defconfig via scripts/kconfig/merge_config.sh.
 
-# ── LTO: ThinLTO (matches stock GKI default & safe for 8 GB RAM hosts) ───────
+# ── LTO: Full LTO by default (overrideable via --lto thin|none) ──────────────
 CONFIG_LTO_CLANG=y
-CONFIG_LTO_CLANG_THIN=y
-# CONFIG_LTO_CLANG_FULL is not set
+CONFIG_LTO_CLANG_FULL=y
+# CONFIG_LTO_CLANG_THIN is not set
 # CONFIG_LTO_NONE is not set
 
 # ── Timer Frequency: 300Hz (smooth 60/120Hz frame alignment, low overhead) ───
@@ -36,6 +36,9 @@ CONFIG_NTSYNC=y
 
 # ── Boeffla Wakelock Blocker (GKI KMI-safe) ──────────────────────────────────
 CONFIG_BOEFFLA_WL_BLOCKER=y
+
+# ── Hardware Bypass Charging (GKI KMI-safe; TCCM V9 & Xiaomi Surge MCA) ────
+CONFIG_GKI_BYPASS_CHARGING=y
 
 # ── ZRAM Compression Backends (lz4hc preferred balance; zram stays =m in system_dlkm)
 CONFIG_CRYPTO_LZ4HC=y

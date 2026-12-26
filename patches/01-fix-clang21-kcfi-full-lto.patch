@@ -1,0 +1,24 @@
+From: AndreGamaliel <agamlial@gmail.com>
+Subject: [PATCH] arm64: vmlinux.lds.S: PROVIDE __kcfi_typeid_idmap_cpu_replace_ttbr1 for Clang 21 Full LTO
+
+Under Clang 21 + Full LTO + CONFIG_CFI_CLANG, ld.lld drops the weak
+__kcfi_typeid_idmap_cpu_replace_ttbr1 symbol during LTO relocatable link
+even though arch/arm64/mm/proc.S references it via SYM_TYPED_FUNC_START.
+
+PROVIDE() supplies the verified KCFI type hash (0x3e7ff605 for
+void(phys_addr_t)) ONLY when undefined, acting as a no-op on Clang 18/19
+or ThinLTO while letting Clang 21 Full LTO link cleanly.
+
+---
+diff --git a/arch/arm64/kernel/vmlinux.lds.S b/arch/arm64/kernel/vmlinux.lds.S
+--- a/arch/arm64/kernel/vmlinux.lds.S
++++ b/arch/arm64/kernel/vmlinux.lds.S
+@@ -426,3 +426,8 @@ ASSERT(arm64_relocate_new_kernel >= __relocate_new_kernel_start &&
+        arm64_relocate_new_kernel < __relocate_new_kernel_end,
+        "kexec relocation code does not contain arm64_relocate_new_kernel")
+ #endif
++
++#ifdef CONFIG_CFI_CLANG
++/* Workaround for Clang 21 Full LTO dropping weak __kcfi_typeid for assembly idmap_cpu_replace_ttbr1(phys_addr_t) */
++PROVIDE(__kcfi_typeid_idmap_cpu_replace_ttbr1 = 0x3e7ff605);
++#endif

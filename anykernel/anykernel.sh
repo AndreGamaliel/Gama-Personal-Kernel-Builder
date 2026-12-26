@@ -70,12 +70,68 @@ if [ -d "/data/adb" ]; then
 #   /data/adb/justthetip_tether_ttl65 -> "1" to normalize tethered IPv4/IPv6 TTL/HL=65
 #
 # CLI usage (Termux / adb shell):
+#   99-justthetip-tuning.sh --bypass <on|off|status>
 #   99-justthetip-tuning.sh --net-apply
 #   99-justthetip-tuning.sh --net-status
 #   99-justthetip-tuning.sh --tether-ttl <on|off|status>
 
 NET_PID_FILE="/data/adb/.justthetip_net_watcher.pid"
 TETHER_TTL_FILE="/data/adb/justthetip_tether_ttl65"
+BYPASS_STATE_FILE="/data/adb/justthetip_bypass_charging"
+
+# ── Bypass Charging (kernel GKI bridge synced with TCCM V9 + MCA/AOSP fallback)
+GKI_QCOM_BYPASS="/sys/class/qcom-battery/bypass_charging_enable"
+GKI_BAT_BYPASS="/sys/class/power_supply/battery/bypass_charging"
+MCA_CHG_EN="/sys/class/xm_power/charger/charge_interface/charge_enable"
+QCOM_IN_SUSP="/sys/class/qcom-battery/input_suspend"
+BAT_IN_SUSP="/sys/class/power_supply/battery/input_suspend"
+BAT_CHG_EN="/sys/class/power_supply/battery/charging_enabled"
+
+apply_bypass() {
+    local mode="$1" # on | off
+    if [ -w "$GKI_QCOM_BYPASS" ]; then
+        [ "$mode" = "on" ] && echo 1 > "$GKI_QCOM_BYPASS" 2>/dev/null || echo 0 > "$GKI_QCOM_BYPASS" 2>/dev/null
+        return 0
+    elif [ -w "$GKI_BAT_BYPASS" ]; then
+        [ "$mode" = "on" ] && echo 1 > "$GKI_BAT_BYPASS" 2>/dev/null || echo 0 > "$GKI_BAT_BYPASS" 2>/dev/null
+        return 0
+    elif [ -w "$MCA_CHG_EN" ]; then
+        if [ "$mode" = "on" ]; then
+            echo "gki_bypass buck 0" > "$MCA_CHG_EN" 2>/dev/null
+        else
+            echo "gki_bypass buck 1" > "$MCA_CHG_EN" 2>/dev/null
+        fi
+        return 0
+    elif [ -w "$QCOM_IN_SUSP" ]; then
+        [ "$mode" = "on" ] && echo 1 > "$QCOM_IN_SUSP" 2>/dev/null || echo 0 > "$QCOM_IN_SUSP" 2>/dev/null
+        return 0
+    elif [ -w "$BAT_IN_SUSP" ]; then
+        [ "$mode" = "on" ] && echo 1 > "$BAT_IN_SUSP" 2>/dev/null || echo 0 > "$BAT_IN_SUSP" 2>/dev/null
+        return 0
+    elif [ -w "$BAT_CHG_EN" ]; then
+        [ "$mode" = "on" ] && echo 0 > "$BAT_CHG_EN" 2>/dev/null || echo 1 > "$BAT_CHG_EN" 2>/dev/null
+        return 0
+    fi
+    echo "[-] No supported bypass charging sysfs node found on this ROM." >&2
+    return 1
+}
+
+print_bypass_status() {
+    local cur_ua status saved="off"
+    [ -r "$BYPASS_STATE_FILE" ] && [ "$(cat "$BYPASS_STATE_FILE" 2>/dev/null | tr -d '\r\n ')" = "1" ] && saved="on"
+    cur_ua=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null | tr -d '\r\n ')
+    status=$(cat /sys/class/power_supply/battery/status 2>/dev/null | tr -d '\r\n ')
+    echo "bypass_saved=${saved} battery_status=${status:-unknown} current_now=${cur_ua:-unknown}"
+    if [ -r "$GKI_QCOM_BYPASS" ]; then
+        echo "backend=gki_bypass_chg qcom_node=$(cat "$GKI_QCOM_BYPASS" 2>/dev/null | tr -d '\r\n ') mca_charge_enable=$(cat "$MCA_CHG_EN" 2>/dev/null | tr '\n' ' ')"
+    elif [ -r "$GKI_BAT_BYPASS" ]; then
+        echo "backend=gki_bypass_chg bat_node=$(cat "$GKI_BAT_BYPASS" 2>/dev/null | tr -d '\r\n ')"
+    elif [ -r "$MCA_CHG_EN" ]; then
+        echo "backend=xiaomi_mca charge_enable=$(cat "$MCA_CHG_EN" 2>/dev/null | tr '\n' ' ')"
+    else
+        echo "backend=none"
+    fi
+}
 
 apply_tether_ttl() {
     local enabled="0"
@@ -214,6 +270,33 @@ start_net_watcher() {
 
 # Handle CLI invocations immediately
 case "$1" in
+    --bypass)
+        case "$2" in
+            on|1)
+                apply_bypass on && {
+                    printf '1\n' > "$BYPASS_STATE_FILE" 2>/dev/null
+                    chmod 0644 "$BYPASS_STATE_FILE" 2>/dev/null
+                    print_bypass_status
+                }
+                exit $?
+                ;;
+            off|0)
+                apply_bypass off && {
+                    rm -f "$BYPASS_STATE_FILE" 2>/dev/null
+                    print_bypass_status
+                }
+                exit $?
+                ;;
+            status|"")
+                print_bypass_status
+                exit 0
+                ;;
+            *)
+                echo "Usage: $0 --bypass <on|off|status>" >&2
+                exit 1
+                ;;
+        esac
+        ;;
     --net-apply)
         apply_net_tuning
         print_net_status
@@ -305,6 +388,11 @@ esac
                     ;;
             esac
         fi
+    fi
+
+    # 5. Restore persistent Bypass Charging state if explicitly enabled
+    if [ -r "$BYPASS_STATE_FILE" ] && [ "$(cat "$BYPASS_STATE_FILE" 2>/dev/null | tr -d '\r\n ')" = "1" ]; then
+        apply_bypass on >/dev/null 2>&1 || true
     fi
 ) &
 EOF
