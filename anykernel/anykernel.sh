@@ -59,7 +59,7 @@ if [ -d "/data/adb" ]; then
     mkdir -p /data/adb/service.d 2>/dev/null
     rm -f /data/adb/service.d/99-luminaire-adios.sh /data/adb/service.d/99-justthetip-adios.sh \
           /data/adb/justthetip_bore.mode /data/adb/.justthetip_bore_watcher.pid 2>/dev/null
-    cat << 'EOF' > /data/adb/service.d/99-justthetip-tuning.sh
+    cat << 'EOF' > /data/adb/service.d/.99-justthetip-tuning.sh.tmp
 #!/system/bin/sh
 # Installed by JustTheTip AnyKernel3 flasher.
 # 1. Boot tuning: ADIOS, UFS, BBRv3 + fq/CAKE mobile/tether network, VM, ZRAM.
@@ -308,7 +308,10 @@ esac
     fi
 ) &
 EOF
-    chmod 0755 /data/adb/service.d/99-justthetip-tuning.sh 2>/dev/null
+    chmod 0755 /data/adb/service.d/.99-justthetip-tuning.sh.tmp 2>/dev/null
+    sync
+    mv -f /data/adb/service.d/.99-justthetip-tuning.sh.tmp /data/adb/service.d/99-justthetip-tuning.sh 2>/dev/null
+    sync
     ui_print " Installed /data/adb/service.d/99-justthetip-tuning.sh"
 else
     ui_print " Note: /data/adb not accessible; skipped service.d tuning install"

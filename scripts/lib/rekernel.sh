@@ -3,18 +3,141 @@ set -e
 
 echo "[*] Integrating Re-Kernel..."
 
-python3 -c "
+python3 - << 'HPY'
 import os
-h = open('$KERNEL_DIR/drivers/android/rekernel.h', 'w')
-h.write('''#ifndef REKERNEL_H\n#define REKERNEL_H\n#ifndef __GENKSYMS__\n#include <linux/init.h>\n#include <linux/types.h>\n#include <net/sock.h>\n#include <linux/netlink.h>\n#include <linux/proc_fs.h>\n#include <linux/freezer.h>\n#include <linux/sched/jobctl.h>\n\n#define NETLINK_REKERNEL_MAX 26\n#define NETLINK_REKERNEL_MIN 22\n#define USER_PORT 100\n#define PACKET_SIZE 128\n#define MIN_USERAPP_UID (10000)\n#define MAX_SYSTEM_UID (2000)\n#define RESERVE_ORDER 17\n#define WARN_AHEAD_SPACE (1 << RESERVE_ORDER)\n\nstatic struct sock *rekernel_netlink = NULL;\nextern struct net init_net;\nstatic int netlink_unit = NETLINK_REKERNEL_MIN;\n\nstatic inline bool line_is_frozen(struct task_struct *task) {\n    return frozen(task->group_leader) || freezing(task->group_leader);\n}\n\nstatic int send_netlink_message(char *msg, uint16_t len) {\n    struct sk_buff *skbuffer;\n    struct nlmsghdr *nlhdr;\n    skbuffer = nlmsg_new(len, GFP_ATOMIC);\n    if (!skbuffer) { printk(\"netlink alloc failure.\\\\n\"); return -1; }\n    nlhdr = nlmsg_put(skbuffer, 0, 0, netlink_unit, len, 0);\n    if (!nlhdr) { printk(\"nlmsg_put failure.\\\\n\"); nlmsg_free(skbuffer); return -1; }\n    memcpy(nlmsg_data(nlhdr), msg, len);\n    return netlink_unicast(rekernel_netlink, skbuffer, USER_PORT, MSG_DONTWAIT);\n}\n\nstatic void netlink_rcv_msg(struct sk_buff *skbuffer) {}\nstatic struct netlink_kernel_cfg rekernel_cfg = { .input = netlink_rcv_msg };\n\nstatic int rekernel_unit_show(struct seq_file *m, void *v) {\n    seq_printf(m, \"%d\\\\n\", netlink_unit); return 0;\n}\nstatic int rekernel_unit_open(struct inode *inode, struct file *file) {\n    return single_open(file, rekernel_unit_show, NULL);\n}\nstatic const struct proc_ops rekernel_unit_fops = {\n    .proc_open = rekernel_unit_open, .proc_read = seq_read,\n    .proc_lseek = seq_lseek, .proc_release = single_release,\n};\n\nstatic struct proc_dir_entry *rekernel_dir, *rekernel_unit_entry;\n\nstatic int start_rekernel_server(void) {\n    if (rekernel_netlink != NULL) return 0;\n    for (netlink_unit = NETLINK_REKERNEL_MIN; netlink_unit < NETLINK_REKERNEL_MAX; netlink_unit++) {\n        rekernel_netlink = (struct sock *)netlink_kernel_create(&init_net, netlink_unit, &rekernel_cfg);\n        if (rekernel_netlink != NULL) break;\n    }\n    if (rekernel_netlink == NULL) { printk(\"Failed to create Re:Kernel server!\\\\n\"); return -1; }\n    printk(\"Created Re:Kernel server! NETLINK UNIT: %d\\\\n\", netlink_unit);\n    rekernel_dir = proc_mkdir(\"rekernel\", NULL);\n    if (!rekernel_dir) printk(\"create /proc/rekernel failed!\\\\n\");\n    else {\n        char buff[32];\n        sprintf(buff, \"%d\", netlink_unit);\n        rekernel_unit_entry = proc_create(buff, 0644, rekernel_dir, &rekernel_unit_fops);\n        if (!rekernel_unit_entry) printk(\"create rekernel unit failed!\\\\n\");\n    }\n    return 0;\n}\n#endif /* __GENKSYMS__ */\n#endif\n''')
-h.close()
-print('[+] rekernel.h written')
-"
+kdir = os.environ['KERNEL_DIR']
+with open(f"{kdir}/drivers/android/rekernel.h", "w") as h:
+    h.write(r"""#ifndef REKERNEL_H
+#define REKERNEL_H
+#ifndef __GENKSYMS__
+#include <linux/atomic.h>
+#include <linux/init.h>
+#include <linux/types.h>
+#include <net/sock.h>
+#include <linux/netlink.h>
+#include <linux/proc_fs.h>
+#include <linux/freezer.h>
+#include <linux/sched/jobctl.h>
 
-python3 << RKPY
-import sys
+#define NETLINK_REKERNEL_MAX 26
+#define NETLINK_REKERNEL_MIN 22
+#define USER_PORT 100
+#define PACKET_SIZE 128
+#define MIN_USERAPP_UID (10000)
+#define MAX_SYSTEM_UID (2000)
+#define RESERVE_ORDER 17
+#define WARN_AHEAD_SPACE (1 << RESERVE_ORDER)
 
-import os; KERNEL_DIR = os.environ['KERNEL_DIR']
+static inline bool line_is_frozen(struct task_struct *task)
+{
+	return frozen(task->group_leader) || freezing(task->group_leader);
+}
+
+int rekernel_send_netlink_message(char *msg, uint16_t len);
+int start_rekernel_server(void);
+
+#define send_netlink_message rekernel_send_netlink_message
+
+#ifdef REKERNEL_IMPLEMENTATION
+static struct sock *rekernel_netlink;
+extern struct net init_net;
+static int netlink_unit = NETLINK_REKERNEL_MIN;
+static atomic_t rekernel_init_state = ATOMIC_INIT(0); /* 0=uninit, 1=initing, 2=ready */
+
+int rekernel_send_netlink_message(char *msg, uint16_t len)
+{
+	struct sk_buff *skbuffer;
+	struct nlmsghdr *nlhdr;
+	struct sock *nl = READ_ONCE(rekernel_netlink);
+
+	if (!nl)
+		return -1;
+	skbuffer = nlmsg_new(len, GFP_ATOMIC);
+	if (!skbuffer) {
+		printk("netlink alloc failure.\n");
+		return -1;
+	}
+	nlhdr = nlmsg_put(skbuffer, 0, 0, netlink_unit, len, 0);
+	if (!nlhdr) {
+		printk("nlmsg_put failure.\n");
+		nlmsg_free(skbuffer);
+		return -1;
+	}
+	memcpy(nlmsg_data(nlhdr), msg, len);
+	return netlink_unicast(nl, skbuffer, USER_PORT, MSG_DONTWAIT);
+}
+
+static void netlink_rcv_msg(struct sk_buff *skbuffer) {}
+static struct netlink_kernel_cfg rekernel_cfg = { .input = netlink_rcv_msg };
+
+static int rekernel_unit_show(struct seq_file *m, void *v)
+{
+	seq_printf(m, "%d\n", netlink_unit);
+	return 0;
+}
+
+static int rekernel_unit_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, rekernel_unit_show, NULL);
+}
+
+static const struct proc_ops rekernel_unit_fops = {
+	.proc_open = rekernel_unit_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = single_release,
+};
+
+static struct proc_dir_entry *rekernel_dir, *rekernel_unit_entry;
+
+int start_rekernel_server(void)
+{
+	struct sock *nl = NULL;
+	int unit;
+
+	if (likely(atomic_read_acquire(&rekernel_init_state) == 2))
+		return 0;
+	if (atomic_cmpxchg(&rekernel_init_state, 0, 1) != 0)
+		return atomic_read_acquire(&rekernel_init_state) == 2 ? 0 : -1;
+
+	for (unit = NETLINK_REKERNEL_MIN; unit < NETLINK_REKERNEL_MAX; unit++) {
+		nl = (struct sock *)netlink_kernel_create(&init_net, unit, &rekernel_cfg);
+		if (nl != NULL) {
+			netlink_unit = unit;
+			break;
+		}
+	}
+	if (nl == NULL) {
+		printk("Failed to create Re:Kernel server!\n");
+		atomic_set_release(&rekernel_init_state, 0);
+		return -1;
+	}
+	WRITE_ONCE(rekernel_netlink, nl);
+	printk("Created Re:Kernel server! NETLINK UNIT: %d\n", netlink_unit);
+	rekernel_dir = proc_mkdir("rekernel", NULL);
+	if (!rekernel_dir) {
+		printk("create /proc/rekernel failed!\n");
+	} else {
+		char buff[32];
+		snprintf(buff, sizeof(buff), "%d", netlink_unit);
+		rekernel_unit_entry = proc_create(buff, 0644, rekernel_dir, &rekernel_unit_fops);
+		if (!rekernel_unit_entry)
+			printk("create rekernel unit failed!\n");
+	}
+	atomic_set_release(&rekernel_init_state, 2);
+	return 0;
+}
+#endif /* REKERNEL_IMPLEMENTATION */
+#endif /* __GENKSYMS__ */
+#endif
+""")
+print("[+] rekernel.h written (shared single netlink socket + atomic init guard)")
+HPY
+
+python3 << 'RKPY'
+import sys, os
+
+KERNEL_DIR = os.environ['KERNEL_DIR']
 anchors_missing = False
 
 bc_path = f"{KERNEL_DIR}/drivers/android/binder.c"
@@ -22,8 +145,8 @@ with open(bc_path) as f:
     bc = f.read()
 
 if '#include "rekernel.h"' not in bc:
-    bc = bc.replace('#include "binder_trace.h"', '#include "binder_trace.h"\n#include "rekernel.h"')
-    print("[+] binder.c: header injected")
+    bc = bc.replace('#include "binder_trace.h"', '#include "binder_trace.h"\n#define REKERNEL_IMPLEMENTATION\n#include "rekernel.h"')
+    print("[+] binder.c: header + implementation injected")
 
 reply_hook = '\n\t\t/* rekernel reply hook */\n\t\tif (start_rekernel_server() == 0) {\n\t\t\tif (target_proc && target_proc->tsk && proc->tsk\n\t\t\t\t&& (task_uid(target_proc->tsk).val <= MAX_SYSTEM_UID)\n\t\t\t\t&& (proc->pid != target_proc->pid)\n\t\t\t\t&& line_is_frozen(target_proc->tsk)) {\n\t\t\t\tchar binder_kmsg[PACKET_SIZE];\n\t\t\t\tsnprintf(binder_kmsg, sizeof(binder_kmsg), "type=Binder,bindertype=reply,oneway=0,from_pid=%d,from=%d,target_pid=%d,target=%d;", proc->pid, task_uid(proc->tsk).val, target_proc->pid, task_uid(target_proc->tsk).val);\n\t\t\t\tsend_netlink_message(binder_kmsg, strlen(binder_kmsg));\n\t\t\t}\n\t\t}'
 
@@ -73,7 +196,7 @@ with open(sc_path, 'w') as f:
     f.write(sc)
 
 if anchors_missing:
-    print("[-] Re-Kernel patching FAILED: one or more anchors not found (kernel source likely diverged from what these patches expect)", file=sys.stderr)
+    print("[-] Re-Kernel patching FAILED: one or more anchors not found", file=sys.stderr)
     sys.exit(1)
 
 print("[+] Re-Kernel patching done!")

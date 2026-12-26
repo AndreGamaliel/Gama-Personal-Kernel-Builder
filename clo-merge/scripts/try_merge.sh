@@ -265,7 +265,7 @@ if [[ ! -d "${MERGED}/.git" ]]; then
 else
   git -C "$MERGED" merge --abort 2>/dev/null || true
   git -C "$MERGED" reset -q --hard HEAD 2>/dev/null || true
-  git -C "$MERGED" clean -fdx -q
+  git -C "$MERGED" clean -ffdx -q
   git -C "$MERGED" remote set-url justthetip "$KERNEL_COMMON_URL"
   git -C "$MERGED" remote set-url paw "$PAW_KERNEL_URL"
 fi
@@ -364,7 +364,9 @@ if [[ "$CONFLICT_COUNT" -gt 0 ]]; then
   fi
 fi
 
-# 4. Apply any extra clo-merge/patches/series fixups
+# 4. Apply any extra clo-merge/patches/series fixups and commit into merge-test HEAD
+#    so downstream local_build.sh `git reset --hard HEAD` preserves them.
+APPLIED_FIXUPS=0
 while IFS= read -r line; do
   line="${line%%#*}"
   line="$(echo "$line" | xargs)"
@@ -374,7 +376,12 @@ while IFS= read -r line; do
   log "Applying clo-merge fixup patch: ${pname}"
   git -C "$MERGED" apply --check "$ppath" || die "clo-merge patch failed: ${pname}"
   git -C "$MERGED" apply "$ppath"
+  APPLIED_FIXUPS=$((APPLIED_FIXUPS + 1))
 done < "${CM_DIR}/patches/series"
+if [[ "$APPLIED_FIXUPS" -gt 0 ]]; then
+  git -C "$MERGED" add -A
+  git -C "$MERGED" commit -q -m "Apply ${APPLIED_FIXUPS} clo-merge/patches/series fixup(s)"
+fi
 
 # 5. Test all 29 builder patches sequentially (keep applied if --compile was requested)
 check_builder_patches "$DO_COMPILE"

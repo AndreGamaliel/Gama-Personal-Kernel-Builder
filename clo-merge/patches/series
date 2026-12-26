@@ -5,3 +5,4 @@
 # Example:
 # 01-fix-clo-merge-conflict.patch
 # 02-preserve-gki-kmi-after-clo.patch
+01-fix-clang21-kcfi-full-lto.patch
