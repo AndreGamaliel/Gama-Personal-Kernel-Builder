@@ -35,6 +35,6 @@ ANYKERNEL_REPO="https://github.com/osm0sis/AnyKernel3.git"
 ANYKERNEL_BRANCH="master"
 
 # ── Default Build Metadata ───────────────────────────────────────────────────
-DEFAULT_KERNEL_NAME="-JustTheTip"
+DEFAULT_KERNEL_NAME="-JustTheTip-CLO"
 DEFAULT_BUILD_USER="gamaliel"
 DEFAULT_BUILD_HOST="gama-builder"
