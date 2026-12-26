@@ -1,0 +1,7 @@
+# clo-merge/patches/series — Conflict resolutions, KMI fixups, or selective CLO patches
+# Applied cleanly in order by clo-merge/scripts/try_merge.sh after merging.
+# Never touched by ../scripts/local_build.sh.
+#
+# Example:
+# 01-fix-clo-merge-conflict.patch
+# 02-preserve-gki-kmi-after-clo.patch

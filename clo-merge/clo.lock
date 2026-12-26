@@ -1,0 +1,15 @@
+# clo-merge/clo.lock — Isolated CLO kernel.lnx.6.6.r18-rel merge configuration
+# Kept separate from ../sources.lock so experiments never touch the working JustTheTip-6.6 build.
+
+# ── Paw-Kernel: Clean CLO clo/la/kernel/qcom (kernel.lnx.6.6.r18-rel, 6.6.139)
+PAW_KERNEL_URL="https://github.com/AndreGamaliel/Paw-Kernel.git"
+PAW_KERNEL_BRANCH="kernel.lnx.6.6.r18-rel"
+PAW_KERNEL_REF="d6b2e43da151d8b2f07a674612b714b5e01cca63"
+PAW_KERNEL_VERSION="6.6.139"
+
+# ── CLO Upstream Reference Metadata ──────────────────────────────────────────
+CLO_UPSTREAM_URL="https://git.codelinaro.org/clo/la/kernel/qcom.git"
+CLO_UPSTREAM_BRANCH="kernel.lnx.6.6.r18-rel"
+CLO_UPSTREAM_SHA="7e6952ba943ebae0fa9691c1014ccebc22385748"
+CLO_UPSTREAM_ACK_SHA="5d4cdf2ffe450963010006be4b2f07e51702995b"
+CLO_UPSTREAM_ACK_TAG="android15-6.6-2026-07_r5"
